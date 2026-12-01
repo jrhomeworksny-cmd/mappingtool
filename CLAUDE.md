@@ -40,9 +40,11 @@ sales, land sales, rent comps) on a map and exports the map as a PNG sized for a
   (`layoutLabels`, `declutter`, `drawLeaders`), and the legend, north arrow and scale bar
   (`drawDecor`). The main loop is `draw()`.
 - **Pins:** `drawPin` draws a teardrop; the subject has a star, comps show their short code (I3, L2,
-  R1), and legend pins show the letter only. `zoomPinF` scales pins and their labels with the map's
-  width in miles (normal at about 4 miles, 0.6× wide, up to 1.2× close), identically on screen and in
-  exports; the legend, scale and north arrow use the unscaled size. Pins are moved with
+  R1), and legend pins show the letter only. `zoomPinF` scales pins with the map's width in miles
+  (about 35-40% per zoom step: normal at about 2 miles, 0.4× at 15+ miles, up to 1.8× at half a mile),
+  identically on screen and in exports. Labels follow more gently (`labelF`) so text stays readable;
+  `layoutLabels` takes the label size and the pin size separately. The legend, scale and north arrow
+  use the unscaled size. Pins are moved with
   "Adjust pins" and placed by tapping with `startPlacing` (both save lat/lng, precision `manual`).
 - **Export:** `renderExport`, `exportOne` and `exportAll`. `withDpi` writes the DPI into the PNG
   (it uses `crc32`). On iPhone/iPad, `deliverImages` uses the share sheet.

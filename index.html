@@ -619,18 +619,19 @@ const LFONT=s=>`700 ${11.5*s}px Figtree, Arial, sans-serif`;
 function hit(a,b){return a.x<b.x+b.w&&b.x<a.x+a.w&&a.y<b.y+b.h&&b.y<a.y+a.h}
 function inside(a,b){return a.x>=b.x&&a.y>=b.y&&a.x+a.w<=b.x+b.w&&a.y+a.h<=b.y+b.h}
 /* items: {x,y,type,full,short,prio}; returns [{it,rect,text}] */
-function layoutLabels(ctx,items,s,bounds,mode,extra){
+function layoutLabels(ctx,items,s,bounds,mode,extra,pinS){
+  const P=pinS||s;
   if(mode==='none'||!items.length)return[];
   ctx.font=LFONT(s);
   const padX=5*s,hh=11.5*s+8*s,g=4*s;
-  const pinRects=items.map(it=>{const {R,L}=pinGeom(it.type,s);return{x:it.x-R-s,y:it.y-L-R-s,w:2*R+2*s,h:L+R+2*s}});
-  for(const it of items)if(it.anchor)pinRects.push({x:it.anchor.x-4*s,y:it.anchor.y-4*s,w:8*s,h:8*s});
+  const pinRects=items.map(it=>{const {R,L}=pinGeom(it.type,P);return{x:it.x-R-P,y:it.y-L-R-P,w:2*R+2*P,h:L+R+2*P}});
+  for(const it of items)if(it.anchor)pinRects.push({x:it.anchor.x-4*P,y:it.anchor.y-4*P,w:8*P,h:8*P});
   const order=items.slice().sort((a,b)=>a.prio-b.prio);
   function attempt(level,allowFail,force){
     const obs=pinRects.concat(extra||[]),out=[];
     for(const it of order){
       const text=level==='full'?it.full:it.short,w=ctx.measureText(text).width+padX*2;
-      const {R,L}=pinGeom(it.type,s),hy=it.y-L;
+      const {R,L}=pinGeom(it.type,P),hy=it.y-L;
       const cands=[{x:it.x+R+g,y:hy-hh/2},{x:it.x-R-g-w,y:hy-hh/2},{x:it.x-w/2,y:hy-R-g-hh},{x:it.x-w/2,y:it.y+g},
                    {x:it.x+R+g,y:hy-hh-R*.4},{x:it.x-R-g-w,y:hy-hh-R*.4},{x:it.x+R+g,y:hy+R*.4},{x:it.x-R-g-w,y:hy+R*.4}];
       let got=null;
@@ -776,9 +777,12 @@ function geom(){
     toXY:x=>({x:cw/2+(wx(x.lng,0)-X0)*k,y:ch/2+(wy(x.lat,0)-Y0)*k}),
     toLL:(sx,sy)=>({lng:lngOf(X0+(sx-cw/2)/k,0),lat:latOf(Y0+(sy-ch/2)/k,0)})};
 }
-// Pins (and their labels) shrink on wide-area maps and grow a little on close-ups, so they never
-// overpower the map. Same rule on screen and in exports. About 4 miles across = normal size.
-function zoomPinF(span,lat){const mi=span*EARTH*Math.cos(lat*Math.PI/180)/TS/MI;return clamp((4/Math.max(mi,.01))**0.24,.6,1.2)}
+// Pins shrink as you zoom out and grow as you zoom in (about 35-40% per zoom step), so they never
+// overpower a wide-area map. Same rule on screen and in exports. About 2 miles across = normal size.
+// Pins range 0.4x (about 15 miles across or wider) to 1.8x (about half a mile or closer).
+function zoomPinF(span,lat){const mi=span*EARTH*Math.cos(lat*Math.PI/180)/TS/MI;return clamp((2/Math.max(mi,.01))**0.45,.4,1.8)}
+// Labels follow the zoom more gently, so their text stays readable on wide maps
+const labelF=f=>clamp(Math.sqrt(f),.8,1.25);
 function screenSym(m,fr){const e=m.exp,px=exportPx(e);return clamp(LSIZE[e.labelSize]*(e.dpi/96)*(fr.w/px.w),.45,3.5)}
 function draw(){
   raf=0;const p=cur();if(!p)return;
@@ -799,14 +803,14 @@ function draw(){
   ctx.fillStyle='rgba(20,24,29,.32)';ctx.beginPath();ctx.rect(0,0,cw,ch);ctx.rect(F.x,F.y,F.w,F.h);ctx.fill('evenodd');
   ctx.strokeStyle='#fff';ctx.lineWidth=1.5;ctx.setLineDash([7,5]);ctx.strokeRect(F.x+.5,F.y+.5,F.w-1,F.h-1);ctx.setLineDash([]);
   // pins
-  const ds=screenSym(m,F),s=ds*zoomPinF(state.view.span,state.view.lat);
+  const ds=screenSym(m,F),zf=zoomPinF(state.view.span,state.view.lat),s=ds*zf,ls=ds*labelF(zf);
   let items=pinItems(p,m,G.toXY);
   if(state.drag&&state.drag.pin){const d=state.drag;items=items.map(it=>it.prop.id===d.pin?{...it,x:d.x,y:d.y}:it)}
   if(m.spread!==false)items=declutter(items,s,state.drag&&state.drag.pin);
   const mpp=EARTH*Math.cos(state.view.lat*Math.PI/180)/TS*state.view.span/F.w;
   ctx.save();ctx.translate(F.x,F.y);const deco=drawDecor(ctx,F.w,F.h,ds,p,m,mpp,'',true).map(r=>({...r,x:r.x+F.x,y:r.y+F.y}));ctx.restore();
-  const placed=layoutLabels(ctx,items,s,{x:F.x,y:F.y,w:F.w,h:F.h},m.labels,deco);
-  drawPins(ctx,items,s);drawLabels(ctx,placed,s);
+  const placed=layoutLabels(ctx,items,ls,{x:F.x,y:F.y,w:F.w,h:F.h},m.labels,deco,s);
+  drawPins(ctx,items,s);drawLabels(ctx,placed,ls);
   ctx.save();ctx.translate(F.x,F.y);ctx.beginPath();ctx.rect(0,0,F.w,F.h);ctx.clip();drawDecor(ctx,F.w,F.h,ds,p,m,mpp,'');ctx.restore();
   ctx.restore();
   hits=items.map(it=>{const {R,L}=pinGeom(it.type,s);return{id:it.prop.id,x:it.x,y:it.y-L,r:Math.max(R+3,TOUCH?18:10),it}});
@@ -916,14 +920,14 @@ async function renderExport(p,m){
   for(const L of layers)drawLayer(ctx,L,v);
   const X0=wx(v0.lng,0),Y0=wy(v0.lat,0);
   let items=pinItems(p,m,x=>({x:W/2+(wx(x.lng,0)-X0)*k,y:H/2+(wy(x.lat,0)-Y0)*k}));
-  const ps=sym*zoomPinF(span,v0.lat);
+  const zf=zoomPinF(span,v0.lat),ps=sym*zf,pls=sym*labelF(zf);
   if(m.spread!==false)items=declutter(items,ps);
   let attr=attrText(p,m.basemap,layers);
   if(layers[0]&&layers[0].google){const g=await googleCopyright(layers[0].google,v0,span,W,H,Z).catch(()=>null);if(g)attr='Google · '+g}
   const mPerPx=EARTH*Math.cos(v0.lat*Math.PI/180)/TS*span/W;
   const deco=drawDecor(ctx,W,H,sym,p,m,mPerPx,attr,true);
-  const placed=layoutLabels(ctx,items,ps,{x:0,y:0,w:W,h:H},m.labels,deco);
-  drawPins(ctx,items,ps);drawLabels(ctx,placed,ps);
+  const placed=layoutLabels(ctx,items,pls,{x:0,y:0,w:W,h:H},m.labels,deco,ps);
+  drawPins(ctx,items,ps);drawLabels(ctx,placed,pls);
   drawDecor(ctx,W,H,sym,p,m,mPerPx,attr);
   let blob;
   try{blob=await new Promise((res,rej)=>cv.toBlob(b=>b?res(b):rej(new Error('empty')),'image/png'))}
