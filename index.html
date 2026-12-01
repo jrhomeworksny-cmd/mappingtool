@@ -1,0 +1,1382 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Comp Map</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js" defer></script>
+<style>
+/*
+VOICE: a working appraiser's tool — quiet, exact, nothing decorative that isn't data.
+IDEA: the location-map exhibit in an appraisal report; the export frame is the page.
+PICTURE: the map itself, with the four comp-type colours as a "transit line" under the header.
+COLOUR and TYPE: white and ink; red subject, blue improved, green land, amber rent. Figtree.
+LAYOUT: property list left, map tabs + toolbar + framed map right; stacks below 900px.
+*/
+:root{color-scheme:light dark;
+--bg:light-dark(#ffffff,#111418);--panel:light-dark(#f6f7f8,#171b20);--ink:light-dark(#15181d,#e9ecef);--muted:light-dark(#5d6570,#9aa3ad);
+--line:light-dark(#e2e5e9,#2a3038);--hover:light-dark(#eef1f4,#1f252c);--accent:#0a5cff;--warn:light-dark(#9a5b00,#ffc552);--bad:light-dark(#c4221b,#ff7b74);--ok:light-dark(#007a44,#4bd38f)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+/* Older iPhones (iOS before 17.5) don't understand light-dark(); give them plain colours instead */
+@supports not (color:light-dark(#000,#fff)){
+ :root{--bg:#ffffff;--panel:#f6f7f8;--ink:#15181d;--muted:#5d6570;--line:#e2e5e9;--hover:#eef1f4;--warn:#9a5b00;--bad:#c4221b;--ok:#007a44}
+ @media(prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#111418;--panel:#171b20;--ink:#e9ecef;--muted:#9aa3ad;--line:#2a3038;--hover:#1f252c;--warn:#ffc552;--bad:#ff7b74;--ok:#4bd38f}}
+ :root[data-theme=dark]{--bg:#111418;--panel:#171b20;--ink:#e9ecef;--muted:#9aa3ad;--line:#2a3038;--hover:#1f252c;--warn:#ffc552;--bad:#ff7b74;--ok:#4bd38f}
+}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+html{-webkit-text-size-adjust:100%;text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 Figtree,system-ui,-apple-system,"Segoe UI",Arial,sans-serif;overflow:hidden}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer;-webkit-tap-highlight-color:transparent}
+.top{display:flex;align-items:center;gap:10px;padding:8px 14px;height:56px;border-bottom:1px solid var(--line);position:relative}
+.top::after{content:"";position:absolute;left:0;right:0;bottom:-4px;height:4px;background:linear-gradient(90deg,#e6261f 0 25%,#0a5cff 25% 50%,#00a05a 50% 75%,#ffb400 75%)}
+.brand{font-weight:800;font-size:18px;letter-spacing:-.01em;white-space:nowrap}
+.projbtn{display:flex;flex-direction:column;align-items:flex-start;border:1px solid transparent;background:none;border-radius:8px;padding:3px 10px;max-width:420px;text-align:left}
+.projbtn:hover{background:var(--hover)}
+.projbtn small{color:var(--muted);font-size:12px}
+.projbtn b{font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+.sp{flex:1}
+.btn{display:inline-flex;align-items:center;gap:6px;min-height:36px;padding:6px 12px;border:1px solid var(--line);background:var(--bg);border-radius:8px;font-weight:600;font-size:14px;white-space:nowrap}
+.btn:hover{background:var(--hover)}
+.btn:focus-visible,.seg button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible,.prow:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.btn.pri{background:var(--accent);border-color:var(--accent);color:#fff}
+.btn.pri:hover{filter:brightness(1.08)}
+.btn.ghost{border-color:transparent;background:none}
+.btn.danger{color:var(--bad)}
+.btn[disabled]{opacity:.45;cursor:default}
+.btn.on{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.seg button{border:0;background:var(--bg);padding:6px 11px;min-height:34px;font-weight:600;font-size:14px}
+.seg button+button{border-left:1px solid var(--line)}
+.seg button.on{background:var(--ink);color:var(--bg)}
+.chips{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.chips .lbl{font-size:13px;color:var(--muted);font-weight:600;margin-right:2px}
+.chip{display:inline-flex;align-items:center;gap:7px;min-height:34px;padding:5px 12px;border:1.5px solid var(--line);border-radius:999px;background:var(--bg);font-weight:600;font-size:13.5px;color:var(--muted)}
+.chip .sw{width:12px;height:12px;border-radius:50%;border:2px solid currentColor;flex:none}
+.chip.on{color:var(--ink)}
+.chip .n{font-size:12px;color:var(--muted);font-weight:600}
+.chip:hover{background:var(--hover)}
+.chip:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.tbbreak{flex-basis:100%;height:0}
+.gc{font-size:13px;color:var(--muted);white-space:nowrap}
+.app{display:grid;grid-template-columns:350px minmax(0,1fr);height:calc(100% - 56px);padding-top:4px}
+.side{border-right:1px solid var(--line);display:flex;flex-direction:column;background:var(--panel);overflow:hidden}
+.side-head{padding:14px 14px 10px;display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.side-head h2{margin:0 auto 0 0;font-size:17px;font-weight:800}
+#plist{overflow:auto;flex:1;padding:0 8px 12px}
+.grp{display:flex;align-items:center;gap:8px;font-weight:700;font-size:13px;padding:14px 6px 6px}
+.dot{width:10px;height:10px;border-radius:50%;flex:none}
+.prow{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:10px;align-items:start;padding:8px 6px;border-radius:8px;cursor:pointer}
+.prow:hover{background:var(--hover)}
+.prow.off{opacity:.55}
+.badge{display:inline-flex;align-items:center;justify-content:center;min-width:34px;height:24px;padding:0 6px;border-radius:5px;font-weight:800;font-size:13px}
+.addr{font-weight:600;font-size:14px;overflow-wrap:anywhere}
+.meta{font-size:12.5px;color:var(--muted)}
+.meta .warn{color:var(--warn);font-weight:600}.meta .bad{color:var(--bad);font-weight:600}.meta .okc{color:var(--ok)}
+.linkb{border:0;background:none;padding:0;color:var(--accent);font-weight:600;font-size:12.5px;text-decoration:underline;cursor:pointer}
+.racts{display:flex;gap:2px}
+.racts button{border:0;background:none;border-radius:6px;padding:4px 6px;font-size:12.5px;color:var(--muted);font-weight:600}
+.racts button:hover{background:var(--line);color:var(--ink)}
+.side-foot{border-top:1px solid var(--line);padding:10px 14px;display:flex;flex-wrap:wrap;gap:6px 14px}
+.empty{padding:28px 10px;text-align:center}
+.empty p{margin:4px 0}
+.muted{color:var(--muted)}
+.stage{display:flex;flex-direction:column;overflow:hidden}
+.tabs{display:flex;gap:2px;padding:8px 10px 0;border-bottom:1px solid var(--line);overflow-x:auto;flex:none}
+.tab{flex:none;border:1px solid transparent;border-bottom:0;background:none;padding:8px 14px;border-radius:8px 8px 0 0;font-weight:600;font-size:14px;color:var(--muted);white-space:nowrap;display:flex;gap:8px;align-items:center}
+.tab:hover{color:var(--ink)}
+.tab.on{color:var(--ink);border-color:var(--line);background:var(--bg);margin-bottom:-1px}
+.tab .cnt{font-size:12px;font-weight:600;color:var(--muted)}
+.tab.add{color:var(--accent)}
+.toolbar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:10px;border-bottom:1px solid var(--line);flex:none}
+.toolbar label{font-size:13px;color:var(--muted);display:flex;align-items:center;gap:6px}
+select{min-height:36px;border:1px solid var(--line);border-radius:8px;background:var(--bg);padding:4px 8px;font-size:14px}
+.mapwrap{position:relative;flex:1;background:#dfe3e0;overflow:hidden;touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+#map{position:absolute;inset:0;width:100%;height:100%;cursor:grab;touch-action:none}
+#map.drag{cursor:grabbing}#map.place{cursor:crosshair}#map.adjust{cursor:default}#map.overpin{cursor:pointer}
+#tip{position:absolute;pointer-events:none;background:#fff;color:#15181d;border-radius:10px;box-shadow:0 8px 28px rgba(0,0,0,.22),0 0 0 1px rgba(0,0,0,.06);padding:10px 12px;font-size:13px;max-width:320px;display:none;z-index:5}
+#tip .th{display:flex;gap:8px;align-items:center;font-weight:800;font-size:14px}
+#tip .ta{margin:4px 0 6px;font-weight:600}
+#tip table{border-collapse:collapse;width:100%}
+#tip td{padding:2px 0;vertical-align:top}
+#tip td:first-child{color:#5d6570;padding-right:12px;white-space:nowrap}
+#tip td:last-child{text-align:right;font-variant-numeric:tabular-nums}
+#tip .td{color:#5d6570;font-size:12px;margin-top:6px}
+#attr{position:absolute;right:0;bottom:0;background:rgba(255,255,255,.82);color:#333;font-size:11px;padding:2px 6px;max-width:70%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;border-top-left-radius:6px}
+.zoomctl{position:absolute;right:12px;top:12px;display:flex;flex-direction:column;border-radius:8px;overflow:hidden;box-shadow:0 2px 8px rgba(0,0,0,.2)}
+.zoomctl button{width:40px;height:40px;border:0;background:#fff;color:#15181d;font-size:20px;font-weight:700}
+.zoomctl button+button{border-top:1px solid #ddd}
+#hint{position:absolute;left:50%;top:12px;transform:translateX(-50%);background:#15181d;color:#fff;padding:8px 14px;border-radius:999px;font-size:13px;font-weight:600;display:none;white-space:nowrap;box-shadow:0 4px 14px rgba(0,0,0,.25);max-width:calc(100% - 24px);overflow:hidden;text-overflow:ellipsis;z-index:4}
+#hint button{margin-left:10px;border:0;border-radius:999px;background:#fff;color:#15181d;font-weight:700;font-size:12.5px;padding:3px 10px}
+#msg{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);background:#fff;color:#15181d;padding:14px 18px;border-radius:10px;max-width:min(460px,90%);text-align:center;font-weight:600;font-size:14px;display:none;box-shadow:0 6px 22px rgba(0,0,0,.2)}
+.framecap{position:absolute;left:12px;bottom:10px;background:rgba(21,24,29,.82);color:#fff;font-size:12px;font-weight:600;padding:4px 9px;border-radius:6px}
+#modal{position:fixed;inset:0;background:rgba(10,12,16,.48);display:none;align-items:flex-start;justify-content:center;padding:6vh 16px;z-index:20;overflow:auto}
+#modal.open{display:flex}
+.dlg{background:var(--bg);border-radius:14px;width:min(640px,100%);box-shadow:0 20px 60px rgba(0,0,0,.35);display:flex;flex-direction:column;max-height:88vh;max-height:88dvh}
+.dlg.wide{width:min(900px,100%)}
+.dlg header{padding:18px 20px 6px;display:flex;align-items:center}
+.dlg header h3{margin:0;font-size:19px;font-weight:800;flex:1}
+.dlg .body{padding:8px 20px 14px;overflow:auto}
+.dlg footer{padding:12px 20px 18px;display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap;border-top:1px solid var(--line)}
+.f{display:grid;gap:4px;margin:10px 0}
+.f>span{font-size:13px;font-weight:600;color:var(--muted)}
+.f input,.f select,.f textarea{min-height:40px;border:1px solid var(--line);border-radius:8px;padding:7px 10px;background:var(--bg);font-size:16px;width:100%}
+.row2{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:0 12px}
+.chk{display:flex;align-items:center;gap:8px;padding:5px 0;font-size:14px}
+.chk input{width:18px;height:18px}
+.note{font-size:13px;color:var(--muted);margin:6px 0}
+.mapgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:2px 16px}
+.tbl{width:100%;border-collapse:collapse;font-size:13px}
+.tbl th,.tbl td{border-bottom:1px solid var(--line);padding:5px 8px;text-align:left;white-space:nowrap}
+.tbl th{font-weight:700;color:var(--muted)}
+.scroll{overflow-x:auto}
+.plist2{display:grid;gap:4px}
+.projrow{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;align-items:center;padding:10px;border:1px solid var(--line);border-radius:10px}
+.projrow.cur{border-color:var(--accent)}
+.projrow b{display:block}
+.fieldrow{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.4fr);gap:8px;align-items:center;margin:6px 0}
+.fieldrow label{font-size:13px;font-weight:600;color:var(--muted);overflow-wrap:anywhere}
+.fieldrow input{min-height:38px;border:1px solid var(--line);border-radius:8px;padding:6px 10px;background:var(--bg);font-size:15px;width:100%}
+.ordrow{display:flex;align-items:center;gap:8px;padding:4px 0;border-bottom:1px solid var(--line)}
+.ordrow span{flex:1}
+.ordrow button{border:1px solid var(--line);background:var(--bg);border-radius:6px;width:32px;height:30px}
+#toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);background:#15181d;color:#fff;padding:10px 16px;border-radius:10px;font-size:14px;font-weight:600;display:none;z-index:30;max-width:90vw;box-shadow:0 8px 24px rgba(0,0,0,.3)}
+.kbd{font-size:12px;color:var(--muted)}
+.sample{font-size:12px;color:var(--warn);font-weight:600;padding:0 14px 6px}
+@media(max-width:900px){
+ body{overflow:auto}
+ .app{grid-template-columns:1fr;height:auto}
+ .stage{order:1;height:78vh;height:78svh;min-height:380px}
+ .side{order:2;border-right:0;border-top:1px solid var(--line);max-height:none}
+ #plist{overflow:visible}
+ .gc{display:none}
+}
+@media(max-width:600px){
+ .top{flex-wrap:wrap;height:auto;gap:6px}
+ .app{height:auto}
+ .brand{font-size:16px}
+ .hide-s{display:none}
+ #modal{padding:12px 10px}
+ .dlg{max-height:calc(100vh - 24px);max-height:calc(100dvh - 24px)}
+ .dlg header{padding:14px 14px 4px}.dlg .body{padding:6px 14px 12px}.dlg footer{padding:10px 14px 14px}
+ .toolbar{gap:6px;padding:8px}
+ .fieldrow{grid-template-columns:1fr}
+ #tip{max-width:min(320px,calc(100% - 16px))}
+ #hint{white-space:normal;text-align:center;border-radius:14px;width:max-content}
+}
+/* Touch screens (iPhone, iPad): bigger tap targets, and 16px form text so iOS doesn't zoom in on focus */
+@media(pointer:coarse){
+ input,select,textarea,.f input,.f select,.f textarea,.fieldrow input{font-size:16px}
+ .racts button{min-height:34px;padding:6px 9px}
+ .linkb{padding:6px 0}
+ .zoomctl button{width:44px;height:44px}
+ .ordrow button{width:40px;height:36px}
+}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="brand">Comp Map</div>
+  <button class="projbtn" id="projBtn" title="Open projects"><small>Project</small><b id="projName">—</b></button>
+  <span class="sp"></span>
+  <span class="gc" id="gcStatus"></span>
+  <button class="btn ghost" id="undoBtn" title="Undo (Ctrl+Z)">Undo</button>
+  <button class="btn ghost hide-s" id="redoBtn" title="Redo (Ctrl+Shift+Z)">Redo</button>
+  <div class="seg" id="provSeg" title="Geocoding and map source for this project">
+    <button data-v="free">Free</button><button data-v="google">Google</button>
+  </div>
+  <button class="btn hide-s" id="saveFileBtn" title="Download this project as a file to share or back up">Save file</button>
+  <button class="btn" id="settingsBtn">Settings</button>
+</header>
+<main class="app">
+  <aside class="side">
+    <div class="side-head">
+      <h2>Properties</h2>
+      <button class="btn" id="importBtn">Import Excel</button>
+      <button class="btn pri" id="addBtn">Add</button>
+    </div>
+    <div class="sample" id="sampleNote" hidden>Sample project with fictional property data.</div>
+    <div id="plist"></div>
+    <div class="side-foot">
+      <button class="linkb" id="tplBtn">Download Excel template</button>
+      <button class="linkb" id="fieldsBtn">Popup fields</button>
+      <button class="linkb" id="regeoBtn">Re-locate addresses</button>
+    </div>
+  </aside>
+  <section class="stage">
+    <nav class="tabs" id="tabs"></nav>
+    <div class="toolbar" id="toolbar"></div>
+    <div class="mapwrap" id="mapwrap">
+      <canvas id="map"></canvas>
+      <div id="tip"></div>
+      <div id="hint"></div>
+      <div id="msg"></div>
+      <div class="zoomctl"><button id="zin" title="Zoom in">+</button><button id="zout" title="Zoom out">−</button></div>
+      <div class="framecap" id="framecap"></div>
+      <div id="attr"></div>
+    </div>
+  </section>
+</main>
+<div id="modal"></div>
+<div id="toast"></div>
+<input type="file" id="fileIn" accept=".xlsx,.xls,.xlsm,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel,application/vnd.ms-excel.sheet.macroEnabled.12,text/csv,text/comma-separated-values" hidden>
+<input type="file" id="projIn" accept=".json,.compmap,application/json,text/plain" hidden>
+
+<script>
+{
+'use strict';
+/* ============================ GOOGLE API KEY ============================
+   Paste your Google Maps API key between the quotes on the next line, then
+   upload this file to Netlify. Everyone who opens the site uses it, with no
+   setup. The key must be restricted in Google Cloud to this site's address
+   and to the Map Tiles, Maps JavaScript and Geocoding APIs.
+   A key entered in the app's Settings overrides this one for that browser.
+   ======================================================================= */
+const BUILTIN_GOOGLE_KEY='AIzaSyCD5MZV3K_rY1ySGBT8B8-TojexnMyq33g';
+const HAS_BUILTIN=/^AIza[\w-]{20,}$/.test(BUILTIN_GOOGLE_KEY.trim());
+/* ---------- constants ---------- */
+const TYPES={
+  subject:{name:'Subject',plural:'Subject',short:'S',color:'#e6261f',ink:'#ffffff'},
+  improved:{name:'Improved Sale',plural:'Improved Sales',short:'I',color:'#0a5cff',ink:'#ffffff'},
+  land:{name:'Land Sale',plural:'Land Sales',short:'L',color:'#00a05a',ink:'#ffffff'},
+  rent:{name:'Rent Comp',plural:'Rent Comps',short:'R',color:'#ffb400',ink:'#14161a'},
+  other:{name:'Other',plural:'Other',short:'O',color:'#3a3f47',ink:'#ffffff'}
+};
+const TK=Object.keys(TYPES);
+const MI=1609.344, EARTH=40075016.686, TS=256;
+const PRESETS=[
+  {id:'word-full',name:'Word – full width (6.5 × 4.5 in)',unit:'in',w:6.5,h:4.5,dpi:300},
+  {id:'word-half',name:'Word – half width (3.2 × 2.6 in)',unit:'in',w:3.2,h:2.6,dpi:300},
+  {id:'word-page',name:'Word – full page (6.5 × 8.5 in)',unit:'in',w:6.5,h:8.5,dpi:300},
+  {id:'ppt-full',name:'PowerPoint – full slide (13.33 × 7.5 in)',unit:'in',w:13.333,h:7.5,dpi:200},
+  {id:'ppt-half',name:'PowerPoint – half slide (6.4 × 6 in)',unit:'in',w:6.4,h:6,dpi:200}
+];
+const LSIZE={small:.85,medium:1,large:1.2};
+const TSIZE={small:.5,medium:.7,large:1};
+const TEMPLATES=[
+  {id:'regional',name:'Regional',types:['subject'],miles:30,basemap:'street'},
+  {id:'neighborhood',name:'Neighborhood',types:['subject'],miles:1.5,basemap:'hybrid'},
+  {id:'improved',name:'Improved Sales',types:['subject','improved'],miles:1,basemap:'street'},
+  {id:'land',name:'Land Sales',types:['subject','land'],miles:1,basemap:'street'},
+  {id:'rent',name:'Rent Comps',types:['subject','rent'],miles:1,basemap:'street'},
+  {id:'all',name:'All Properties',types:TK.slice(),miles:1,basemap:'street'},
+  {id:'blank',name:'Blank map',types:['subject'],miles:1,basemap:'street'}
+];
+const FREE={
+  street:{
+    esri:{name:'Esri Streets',max:19,attr:'Esri, HERE, Garmin, USGS, © OpenStreetMap contributors',url:(z,x,y)=>`https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/${z}/${y}/${x}`},
+    osm:{name:'OpenStreetMap',max:19,attr:'© OpenStreetMap contributors',url:(z,x,y)=>`https://tile.openstreetmap.org/${z}/${x}/${y}.png`},
+    carto:{name:'CARTO Voyager (light)',max:20,attr:'© OpenStreetMap contributors © CARTO',url:(z,x,y)=>`https://basemaps.cartocdn.com/rastertiles/voyager/${z}/${x}/${y}.png`}
+  },
+  aerial:{
+    esri:{name:'Esri World Imagery',max:19,attr:'Esri, Maxar, Earthstar Geographics',url:(z,x,y)=>`https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/${z}/${y}/${x}`},
+    usgs:{name:'USGS Imagery',max:16,attr:'USGS The National Map',url:(z,x,y)=>`https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer/tile/${z}/${y}/${x}`}
+  },
+  labels:[
+    {max:19,attr:'',url:(z,x,y)=>`https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Transportation/MapServer/tile/${z}/${y}/${x}`},
+    {max:19,attr:'',url:(z,x,y)=>`https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/${z}/${y}/${x}`}
+  ]
+};
+
+/* ---------- small helpers ---------- */
+const $=s=>document.querySelector(s);
+const uid=()=>Math.random().toString(36).slice(2,9)+Date.now().toString(36).slice(-4);
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+const TOUCH=!!(window.matchMedia&&matchMedia('(pointer:coarse)').matches);
+const TAP=TOUCH?'Tap':'Click';
+const IOS=/iPad|iPhone|iPod/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
+function h(tag,attrs,...kids){
+  const e=document.createElement(tag);
+  if(attrs)for(const [k,v] of Object.entries(attrs)){
+    if(v==null||v===false)continue;
+    if(k==='class')e.className=v;
+    else if(k==='style')e.style.cssText=v;
+    else if(k.startsWith('on')&&typeof v==='function')e.addEventListener(k.slice(2),v);
+    else if(k==='value'||k==='checked'||k==='selected'||k==='disabled')e[k]=v;
+    else e.setAttribute(k,v===true?'':String(v));
+  }
+  for(const c of kids.flat(Infinity)){if(c==null||c===false)continue;e.append(c instanceof Node?c:document.createTextNode(String(c)))}
+  return e;
+}
+let toastT=0;
+function toast(t,ms=3200){const el=$('#toast');el.textContent=t;el.style.display='block';clearTimeout(toastT);toastT=setTimeout(()=>el.style.display='none',ms)}
+const safeName=s=>String(s||'map').replace(/[\\/:*?"<>|]+/g,'-').trim().slice(0,120)||'map';
+function download(blob,name){const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;document.body.append(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},60000)}
+// iPhone/iPad: offer the share sheet (Save Image, AirDrop, Mail…) for exported images; falls back to a normal download
+function deliverImages(files){
+  const fl=files.map(f=>new File([f.blob],f.name,{type:'image/png'}));
+  let canShare=false;try{canShare=IOS&&!!navigator.share&&!!navigator.canShare&&navigator.canShare({files:fl})}catch(e){}
+  if(!canShare){for(const f of files)download(f.blob,f.name);return false}
+  const one=fl.length===1;
+  openModal(one?'Image ready':fl.length+' images ready',h('p',{},one?'“'+fl[0].name+'” is ready. Share it to save it to Photos or Files, or send it to another app.':'Share the images to save them to Photos or Files, or send them to another app.'),
+    [{label:'Download',on:()=>{closeModal();for(const f of files)download(f.blob,f.name)}},
+     {label:one?'Share / Save image':'Share / Save images',pri:true,on:()=>{closeModal();navigator.share({files:fl}).catch(x=>{if(x&&x.name!=='AbortError'){for(const f of files)download(f.blob,f.name)}})}}]);
+  return true;
+}
+
+/* ---------- storage ---------- */
+const LS={
+  get(k,d){try{const v=localStorage.getItem(k);return v?JSON.parse(v):d}catch(e){return d}},
+  set(k,v){try{localStorage.setItem(k,JSON.stringify(v));return true}catch(e){return false}}
+};
+let projects=LS.get('cm.projects',null);
+let settings=Object.assign({googleKey:'',freeStreet:'esri',freeAerial:'esri',gs:{}},LS.get('cm.settings',{}));
+const state={pid:null,mid:null,adjust:false,placing:null,hist:{undo:[],redo:[]},view:null,drag:null};
+let saveT=0,warnedSave=false;
+const gKey=()=>settings.googleKey||(HAS_BUILTIN?BUILTIN_GOOGLE_KEY.trim():'');
+function persist(){clearTimeout(saveT);saveT=setTimeout(()=>{if(!LS.set('cm.projects',projects)&&!warnedSave){warnedSave=true;toast('This browser would not save the project. Use “Save file” to keep your work.',6000)}LS.set('cm.last',{pid:state.pid,mid:state.mid})},250)}
+function saveSettings(){LS.set('cm.settings',settings)}
+
+/* ---------- model ---------- */
+const defaultExp=()=>({preset:'word-full',unit:'in',w:6.5,h:4.5,dpi:300,labelSize:'medium',text:'medium',legend:true,north:true,scale:true,title:false});
+function newMap(tpl,name){return{id:uid(),name:name||tpl.name,types:tpl.types.slice(),excluded:[],basemap:tpl.basemap||'street',labels:'auto',view:null,miles:tpl.miles,exp:defaultExp()}}
+function newProject(name,tplIds){
+  const tpls=(tplIds&&tplIds.length?tplIds:['regional','neighborhood','improved']).map(id=>TEMPLATES.find(t=>t.id===id)).filter(Boolean);
+  return{id:uid(),name:name||'Untitled project',created:Date.now(),updated:Date.now(),provider:HAS_BUILTIN?'google':'free',props:[],fields:[],hidden:[],maps:tpls.map(t=>newMap(t))};
+}
+const cur=()=>projects[state.pid];
+function curMap(){const p=cur();return p.maps.find(m=>m.id===state.mid)||p.maps[0]}
+const propsOn=(p,m)=>p.props.filter(x=>m.types.includes(x.type)&&!m.excluded.includes(x.id));
+const subjCount=p=>p.props.filter(x=>x.type==='subject').length;
+function idLabel(p,x){return x.type==='subject'?(subjCount(p)>1?'Subject '+x.num:'Subject'):TYPES[x.type].name+' '+x.num}
+function shortLabel(p,x){return x.type==='subject'?(subjCount(p)>1?'S'+x.num:'S'):TYPES[x.type].short+x.num}
+function fullLabel(p,x,m){
+  if(x.type==='subject')return idLabel(p,x);
+  const comp=new Set(propsOn(p,m).map(y=>y.type).filter(t=>t!=='subject'));
+  return comp.size<=1?'Comp '+x.num:TYPES[x.type].name+' '+x.num;
+}
+function nextNum(p,type,skip){const used=new Set(p.props.filter(x=>x.type===type&&x!==skip).map(x=>x.num));let n=1;while(used.has(n))n++;return n}
+const hasLoc=x=>Number.isFinite(x.lat)&&Number.isFinite(x.lng);
+function refSubject(p){return p.props.filter(x=>x.type==='subject'&&hasLoc(x)).sort((a,b)=>a.num-b.num)[0]}
+function miles(a,b){const R=3958.8,t=Math.PI/180,dl=(b.lat-a.lat)*t,dg=(b.lng-a.lng)*t;const q=Math.sin(dl/2)**2+Math.cos(a.lat*t)*Math.cos(b.lat*t)*Math.sin(dg/2)**2;return 2*R*Math.asin(Math.sqrt(q))}
+function sortedProps(p){return p.props.slice().sort((a,b)=>TK.indexOf(a.type)-TK.indexOf(b.type)||a.num-b.num)}
+
+/* ---------- undo ---------- */
+function commit(fn){
+  const p=cur();state.hist.undo.push(JSON.stringify(p));if(state.hist.undo.length>60)state.hist.undo.shift();state.hist.redo=[];
+  fn(p);p.updated=Date.now();persist();renderAll();
+}
+function undo(){const H=state.hist;if(!H.undo.length)return;H.redo.push(JSON.stringify(cur()));projects[state.pid]=JSON.parse(H.undo.pop());afterHistory()}
+function redo(){const H=state.hist;if(!H.redo.length)return;H.undo.push(JSON.stringify(cur()));projects[state.pid]=JSON.parse(H.redo.pop());afterHistory()}
+function afterHistory(){const p=cur();if(!p.maps.some(m=>m.id===state.mid))state.mid=p.maps[0].id;state.view=null;persist();renderAll();runGeocoder()}
+
+/* ---------- Web Mercator ---------- */
+const wx=(lng,z)=>(lng+180)/360*TS*2**z;
+function wy(lat,z){const s=Math.sin(clamp(lat,-85.05,85.05)*Math.PI/180);return(.5-Math.log((1+s)/(1-s))/(4*Math.PI))*TS*2**z}
+const lngOf=(x,z)=>x/(TS*2**z)*360-180;
+function latOf(y,z){const n=Math.PI-2*Math.PI*y/(TS*2**z);return 180/Math.PI*Math.atan(Math.sinh(n))}
+const spanForMiles=(mi,lat)=>TS*mi*MI/(EARTH*Math.cos(lat*Math.PI/180));
+
+/* ---------- export sizing ---------- */
+function exportPx(e){return e.unit==='in'?{w:Math.round(e.w*e.dpi),h:Math.round(e.h*e.dpi)}:{w:Math.round(e.w),h:Math.round(e.h)}}
+function exportCap(e){const px=exportPx(e);return(e.unit==='in'?`${+(+e.w).toFixed(2)} × ${+(+e.h).toFixed(2)} in · ${e.dpi} dpi`:`${px.w} × ${px.h} px`)}
+function frameRect(cw,ch,aspect){const m=Math.min(30,cw*.05);let w=cw-2*m,h=w/aspect;if(h>ch-2*m){h=ch-2*m;w=h*aspect}return{x:(cw-w)/2,y:(ch-h)/2,w,h}}
+
+/* ---------- tiles ---------- */
+const tiles=new Map();
+function tile(url){
+  let t=tiles.get(url);
+  if(!t){
+    t={img:new Image(),ok:false,bad:false};t.img.crossOrigin='anonymous';
+    t.p=new Promise(res=>{t.img.onload=()=>{t.ok=true;res();requestDraw()};t.img.onerror=()=>{t.bad=true;res()}});
+    t.img.src=url;tiles.set(url,t);
+    if(tiles.size>2500){const k=tiles.keys().next().value;tiles.delete(k)}
+  }
+  return t;
+}
+const gState={};
+function gTok(kind){
+  const key=gKey();
+  if(!key)return{err:'Add a Google API key in Settings to use Google maps, or switch this project to Free.'};
+  const s=gState[kind];
+  if(s&&s.key===key){if(s.token&&s.expiry*1000>Date.now()+36e5)return{token:s.token};if(s.err&&Date.now()-s.at<30000)return{err:s.err};if(s.pending)return{pending:true}}
+  const c=settings.gs&&settings.gs[kind];
+  if(c&&c.key===key&&c.token&&c.expiry*1000>Date.now()+36e5){gState[kind]=c;return{token:c.token}}
+  gState[kind]={pending:true,key};
+  createSession(kind,key).then(r=>{gState[kind]=r;settings.gs[kind]=r;saveSettings();requestDraw()})
+    .catch(e=>{gState[kind]={err:'Google maps unavailable. '+e.message,key,at:Date.now()};requestDraw();setTimeout(requestDraw,30500)});
+  return{pending:true};
+}
+async function createSession(kind,key){
+  const body={mapType:kind==='roadmap'?'roadmap':'satellite',language:'en-US',region:'US'};
+  if(kind==='hybrid')body.layerTypes=['layerRoadmap'];
+  if(kind==='roadmap'){body.scale='scaleFactor2x';body.highDpi=true}
+  const go=()=>fetch('https://tile.googleapis.com/v1/createSession?key='+encodeURIComponent(key),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+  let r=await go();
+  if(!r.ok&&body.scale){delete body.scale;delete body.highDpi;r=await go()}
+  const j=await r.json().catch(()=>({}));
+  if(!r.ok||!j.session)throw new Error(googleHelp((j.error&&j.error.message)||('Google returned '+r.status)));
+  return{token:j.session,expiry:+j.expiry||Date.now()/1000+864000,key};
+}
+function googleHelp(m){
+  if(/referer|referrer/i.test(m))return 'The key is restricted to websites, and a file opened from your computer has no web address. In Google Cloud → Credentials, set Application restrictions to None (restrict by API instead).';
+  if(/billing/i.test(m))return 'Google needs a billing account linked to this Cloud project (the free allowance still applies).';
+  if(/permission denied|PERMISSION_DENIED|not been used|disabled|not authorized|blocked/i.test(m))return 'Google says this key may not use the Map Tiles API. In Google Cloud, enable Map Tiles API (APIs & Services → Library), and if the key has API restrictions, add Map Tiles API to them. Google said: '+m;
+  if(/API key not valid|invalid/i.test(m))return 'Google says the API key is not valid. Copy it again from Google Cloud → Credentials.';
+  return m;
+}
+function layersFor(p,basemap){
+  if(p.provider==='google'){
+    const kind=basemap==='street'?'roadmap':basemap==='aerial'?'satellite':'hybrid';
+    const t=gTok(kind);if(!t.token)return{layers:[],err:t.err,pending:t.pending};
+    const key=encodeURIComponent(gKey());
+    return{layers:[{max:22,google:kind,attr:'Map data © Google',url:(z,x,y)=>`https://tile.googleapis.com/v1/2dtiles/${z}/${x}/${y}?session=${t.token}&key=${key}`}]};
+  }
+  if(basemap==='street')return{layers:[FREE.street[settings.freeStreet]||FREE.street.esri]};
+  const a=FREE.aerial[settings.freeAerial]||FREE.aerial.esri;
+  return{layers:basemap==='hybrid'?[a,...FREE.labels]:[a]};
+}
+function attrText(p,basemap,ls){
+  if(p.provider==='google')return'Google · Map data © Google';
+  return ls.map(l=>l.attr).filter(Boolean).join(' · ');
+}
+/* v: {Z, cx, cy (world px at Z for center), w, h (device px), r (device px per logical px), tz} */
+function drawLayer(ctx,L,v,collect){
+  const tz=clamp(v.tz,0,L.max),f=2**(v.Z-tz),lt=TS*f,size=lt*v.r;
+  const ox=v.cx-v.w/v.r/2,oy=v.cy-v.h/v.r/2,n=2**tz;
+  const x0=Math.floor(ox/lt),y0=Math.floor(oy/lt),x1=Math.floor((ox+v.w/v.r)/lt),y1=Math.floor((oy+v.h/v.r)/lt);
+  for(let ty=y0;ty<=y1;ty++){
+    if(ty<0||ty>=n)continue;
+    for(let tx=x0;tx<=x1;tx++){
+      const xx=((tx%n)+n)%n,dx=(tx*lt-ox)*v.r,dy=(ty*lt-oy)*v.r;
+      const t=tile(L.url(tz,xx,ty));
+      if(collect)collect.push(t.p);
+      if(t.ok){ctx.drawImage(t.img,dx,dy,size+.6,size+.6);continue}
+      if(collect)continue;
+      for(let d=1;d<=5&&tz-d>=0;d++){
+        const s=2**d,pt=tiles.get(L.url(tz-d,Math.floor(xx/s),Math.floor(ty/s)));
+        if(pt&&pt.ok){const iw=pt.img.naturalWidth/s;ctx.drawImage(pt.img,(xx%s)*iw,(ty%s)*iw,iw,iw,dx,dy,size+.6,size+.6);break}
+      }
+    }
+  }
+}
+
+/* ---------- pins & labels ---------- */
+function rr(ctx,x,y,w,h,r){ctx.beginPath();ctx.moveTo(x+r,y);ctx.arcTo(x+w,y,x+w,y+h,r);ctx.arcTo(x+w,y+h,x,y+h,r);ctx.arcTo(x,y+h,x,y,r);ctx.arcTo(x,y,x+w,y,r);ctx.closePath()}
+function pinGeom(type,s){return type==='subject'?{R:10.5*s,L:26*s}:{R:8*s,L:21*s}}
+function drawPin(ctx,x,y,type,s,ghost){
+  const T=TYPES[type],{R,L}=pinGeom(type,s),cy=y-L,th=Math.acos(R/L);
+  ctx.save();if(ghost)ctx.globalAlpha=.55;
+  ctx.shadowColor='rgba(0,0,0,.35)';ctx.shadowBlur=4*s;ctx.shadowOffsetY=1.5*s;
+  ctx.beginPath();ctx.moveTo(x,y);ctx.arc(x,cy,R,Math.PI/2+th,Math.PI/2-th+2*Math.PI);ctx.closePath();
+  ctx.fillStyle=T.color;ctx.fill();ctx.shadowColor='transparent';
+  ctx.lineWidth=2*s;ctx.strokeStyle='#fff';ctx.stroke();
+  ctx.fillStyle='#fff';
+  if(type==='subject'){
+    ctx.beginPath();const ro=5.6*s,ri=2.4*s;
+    for(let i=0;i<10;i++){const a=-Math.PI/2+i*Math.PI/5,rad=i%2?ri:ro;ctx.lineTo(x+Math.cos(a)*rad,cy+Math.sin(a)*rad)}
+    ctx.closePath();ctx.fill();
+  }else{ctx.beginPath();ctx.arc(x,cy,3*s,0,Math.PI*2);ctx.fill()}
+  ctx.restore();
+}
+const LFONT=s=>`700 ${11.5*s}px Figtree, Arial, sans-serif`;
+function hit(a,b){return a.x<b.x+b.w&&b.x<a.x+a.w&&a.y<b.y+b.h&&b.y<a.y+a.h}
+function inside(a,b){return a.x>=b.x&&a.y>=b.y&&a.x+a.w<=b.x+b.w&&a.y+a.h<=b.y+b.h}
+/* items: {x,y,type,full,short,prio}; returns [{it,rect,text}] */
+function layoutLabels(ctx,items,s,bounds,mode,extra){
+  if(mode==='none'||!items.length)return[];
+  ctx.font=LFONT(s);
+  const padX=5*s,hh=11.5*s+8*s,g=4*s;
+  const pinRects=items.map(it=>{const {R,L}=pinGeom(it.type,s);return{x:it.x-R-s,y:it.y-L-R-s,w:2*R+2*s,h:L+R+2*s}});
+  for(const it of items)if(it.anchor)pinRects.push({x:it.anchor.x-4*s,y:it.anchor.y-4*s,w:8*s,h:8*s});
+  const order=items.slice().sort((a,b)=>a.prio-b.prio);
+  function attempt(level,allowFail,force){
+    const obs=pinRects.concat(extra||[]),out=[];
+    for(const it of order){
+      const text=level==='full'?it.full:it.short,w=ctx.measureText(text).width+padX*2;
+      const {R,L}=pinGeom(it.type,s),hy=it.y-L;
+      const cands=[{x:it.x+R+g,y:hy-hh/2},{x:it.x-R-g-w,y:hy-hh/2},{x:it.x-w/2,y:hy-R-g-hh},{x:it.x-w/2,y:it.y+g},
+                   {x:it.x+R+g,y:hy-hh-R*.4},{x:it.x-R-g-w,y:hy-hh-R*.4},{x:it.x+R+g,y:hy+R*.4},{x:it.x-R-g-w,y:hy+R*.4}];
+      let got=null;
+      for(const c of cands){const rc={x:c.x,y:c.y,w,h:hh};if(inside(rc,bounds)&&!obs.some(o=>hit(o,rc))){got=rc;break}}
+      if(!got&&force){for(const c of cands){const rc={x:c.x,y:c.y,w,h:hh};if(inside(rc,bounds)){got=rc;break}}if(!got)got={x:cands[0].x,y:cands[0].y,w,h:hh}}
+      if(got){obs.push(got);out.push({it,rect:got,text})}
+      else if(!allowFail)return null;
+    }
+    return out;
+  }
+  if(mode==='full')return attempt('full',true,true);
+  if(mode==='short')return attempt('short',true,true);
+  return attempt('full',false)||attempt('short',false)||attempt('short',true);
+}
+function drawLabels(ctx,placed,s){
+  ctx.font=LFONT(s);ctx.textBaseline='middle';ctx.textAlign='center';
+  for(const {it,rect,text} of placed){
+    const T=TYPES[it.type];
+    ctx.save();ctx.shadowColor='rgba(0,0,0,.28)';ctx.shadowBlur=3*s;ctx.shadowOffsetY=s;
+    rr(ctx,rect.x,rect.y,rect.w,rect.h,3.5*s);ctx.fillStyle=T.color;ctx.fill();ctx.restore();
+    rr(ctx,rect.x,rect.y,rect.w,rect.h,3.5*s);ctx.lineWidth=1.5*s;ctx.strokeStyle='#fff';ctx.stroke();
+    ctx.fillStyle=T.ink;ctx.fillText(text,rect.x+rect.w/2,rect.y+rect.h/2+.5*s);
+  }
+}
+function pinItems(p,m,toXY){
+  const list=propsOn(p,m).filter(hasLoc);
+  return list.map(x=>{const q=toXY(x);return{x:q.x,y:q.y,type:x.type,prop:x,full:fullLabel(p,x,m),short:shortLabel(p,x),prio:TK.indexOf(x.type)*1000+x.num}});
+}
+/* spread overlapping pins apart; moved pins keep a leader line to their true location */
+function declutter(items,s,fixedId){
+  const n=items.length;if(n<2)return items;
+  // pins are tall: measure overlap in a space where vertical distance counts more
+  const KY=.62,MINLEAD=14*s;
+  const P=items.map(it=>{const g=pinGeom(it.type,s);return{it,ox:it.x,oy:it.y,x:it.x,y:it.y,R:g.R*1.35+3*s,L:g.L,
+    w:it.prop.id===fixedId?0:it.type==='subject'?1e-3:1}});
+  const relax=iters=>{for(let iter=0;iter<iters;iter++){
+    let moved=false;
+    for(let i=0;i<n;i++)for(let j=i+1;j<n;j++){
+      const a=P[i],b=P[j],tw=a.w+b.w;if(!tw)continue;
+      let dx=b.x-a.x,dy=((b.y-b.L*.6)-(a.y-a.L*.6))*KY,d=Math.hypot(dx,dy);const min=a.R+b.R;
+      if(d>=min)continue;
+      if(d<1e-3){const ang=i*2.399+j*1.13;dx=Math.cos(ang);dy=Math.sin(ang);d=1}else{dx/=d;dy/=d}
+      const push=(min-d)*.55,py=dy/KY;
+      a.x-=dx*push*a.w/tw;a.y-=py*push*a.w/tw;b.x+=dx*push*b.w/tw;b.y+=py*push*b.w/tw;moved=true;
+    }
+    if(!moved)return;
+  }};
+  relax(150);
+  // give every moved pin a leader long enough to read, then settle again
+  for(const q of P){const dx=q.x-q.ox,dy=q.y-q.oy,d=Math.hypot(dx,dy);if(d>1.5*s&&d<MINLEAD){q.x=q.ox+dx/d*MINLEAD;q.y=q.oy+dy/d*MINLEAD}}
+  relax(80);
+  return P.map(q=>Math.hypot(q.x-q.ox,q.y-q.oy)>1.5*s?{...q.it,x:q.x,y:q.y,anchor:{x:q.ox,y:q.oy}}:q.it);
+}
+function drawLeaders(ctx,items,s){
+  for(const it of items){if(!it.anchor)continue;const a=it.anchor;
+    ctx.beginPath();ctx.moveTo(a.x,a.y);ctx.lineTo(it.x,it.y);ctx.lineCap='round';
+    ctx.strokeStyle='rgba(255,255,255,.95)';ctx.lineWidth=3.4*s;ctx.stroke();
+    ctx.strokeStyle='#1d2127';ctx.lineWidth=1.4*s;ctx.stroke();}
+  for(const it of items){if(!it.anchor)continue;const a=it.anchor;
+    ctx.beginPath();ctx.arc(a.x,a.y,3.3*s,0,Math.PI*2);ctx.fillStyle=TYPES[it.type].color;ctx.fill();ctx.lineWidth=1.4*s;ctx.strokeStyle='#fff';ctx.stroke();}
+}
+function drawPins(ctx,items,s,ghostId){
+  drawLeaders(ctx,items,s);
+  const order=items.slice().sort((a,b)=>(a.type==='subject')-(b.type==='subject')||a.y-b.y);
+  for(const it of order)drawPin(ctx,it.x,it.y,it.type,s,it.prop.id===ghostId);
+}
+
+/* ---------- decorations (export) ---------- */
+function niceScale(mPerPx,maxPx){
+  const c=[.05,.1,.25,.5,1,2,3,5,10,20,25,50,100];let best=c[0];
+  for(const mi of c){if(mi*MI/mPerPx<=maxPx)best=mi}
+  return{mi:best,px:best*MI/mPerPx,label:best<.1?Math.round(best*5280)+' ft':(best+' mi')};
+}
+function drawDecor(ctx,W,H,s,p,m,mPerPx,attr,dry){
+  const e=m.exp,pad=10*s,rects=[];
+  ctx.textBaseline='middle';ctx.textAlign='left';
+  const box=(x,y,w,hh)=>{rects.push({x:x-3*s,y:y-3*s,w:w+6*s,h:hh+6*s});if(dry)return;ctx.save();ctx.shadowColor='rgba(0,0,0,.18)';ctx.shadowBlur=4*s;rr(ctx,x,y,w,hh,5*s);ctx.fillStyle='rgba(255,255,255,.94)';ctx.fill();ctx.restore()};
+  if(e.title){
+    ctx.font=`800 ${15*s}px Figtree, Arial, sans-serif`;const w=ctx.measureText(m.name).width+22*s;
+    box(pad,pad,w,30*s);if(!dry){ctx.fillStyle='#15181d';ctx.fillText(m.name,pad+11*s,pad+15*s)}
+  }
+  if(e.north){
+    const r=15*s,cx=W-pad-r,cy=pad+r;rects.push({x:cx-r-3*s,y:cy-r-3*s,w:2*r+6*s,h:2*r+6*s});
+    if(!dry){
+      ctx.save();ctx.shadowColor='rgba(0,0,0,.18)';ctx.shadowBlur=4*s;ctx.beginPath();ctx.arc(cx,cy,r,0,Math.PI*2);ctx.fillStyle='rgba(255,255,255,.94)';ctx.fill();ctx.restore();
+      ctx.beginPath();ctx.moveTo(cx,cy-r*.78);ctx.lineTo(cx+r*.36,cy+r*.18);ctx.lineTo(cx,cy+r*.02);ctx.lineTo(cx-r*.36,cy+r*.18);ctx.closePath();ctx.fillStyle='#15181d';ctx.fill();
+      ctx.font=`800 ${8.5*s}px Figtree, Arial, sans-serif`;ctx.textAlign='center';ctx.fillText('N',cx,cy+r*.55);ctx.textAlign='left';
+    }
+  }
+  const attrH=attr===null?0:11*s;
+  if(e.legend){
+    const present=TK.filter(t=>propsOn(p,m).some(x=>x.type===t&&hasLoc(x)));
+    if(present.length){
+      ctx.font=`600 ${10.5*s}px Figtree, Arial, sans-serif`;
+      const names=present.map(t=>t==='subject'&&subjCount(p)>1?'Subject properties':TYPES[t].plural);
+      const tw=Math.max(...names.map(n=>ctx.measureText(n).width));
+      const rowH=19*s,w=tw+40*s,hh=present.length*rowH+12*s,x=pad,y=H-pad-Math.max(attrH,0)-hh;
+      box(x,y,w,hh);
+      if(!dry)present.forEach((t,i)=>{const yy=y+6*s+rowH*i+rowH/2,k=.52,G=pinGeom(t,s*k);drawPin(ctx,x+13*s,yy+(G.L+G.R)/2,t,s*k);ctx.fillStyle='#15181d';ctx.font=`600 ${10.5*s}px Figtree, Arial, sans-serif`;ctx.fillText(names[i],x+26*s,yy)});
+    }
+  }
+  if(e.scale&&mPerPx>0){
+    const sc=niceScale(mPerPx,W*.2),x2=W-pad,x1=x2-sc.px,y=H-pad-Math.max(attrH,11*s)-8*s;
+    ctx.font=`700 ${10*s}px Figtree, Arial, sans-serif`;const lw=ctx.measureText(sc.label).width;
+    box(x1-10*s-lw-8*s,y-12*s,sc.px+lw+26*s,22*s);
+    if(!dry){ctx.fillStyle='#15181d';ctx.fillText(sc.label,x1-lw-8*s,y);
+    ctx.fillRect(x1,y+2*s,sc.px,2.5*s);ctx.fillRect(x1,y-5*s,1.6*s,9.5*s);ctx.fillRect(x2-1.6*s,y-5*s,1.6*s,9.5*s);ctx.fillRect(x1+sc.px/2-.8*s,y-2*s,1.6*s,4.5*s)}
+  }
+  if(attr&&!dry){
+    ctx.font=`500 ${7.5*s}px Figtree, Arial, sans-serif`;const tw=Math.min(ctx.measureText(attr).width,W-8*s);
+    ctx.fillStyle='rgba(255,255,255,.8)';ctx.fillRect(W-tw-8*s,H-attrH,tw+8*s,attrH);
+    ctx.fillStyle='#333';ctx.textAlign='right';ctx.fillText(attr,W-4*s,H-attrH/2,W-8*s);ctx.textAlign='left';
+  }
+  return rects;
+}
+
+/* ---------- screen map ---------- */
+const canvas=$('#map'),wrap=$('#mapwrap');
+let raf=0,hits=[],tipId=null;
+function requestDraw(){if(!raf)raf=requestAnimationFrame(draw)}
+function aspectOf(m){const px=exportPx(m.exp);return px.w/px.h}
+function ensureView(){
+  if(state.view&&state.view.mid===state.mid)return;
+  const m=curMap();
+  state.view=m.view?{...m.view,mid:m.id}:fitView(m);
+}
+function fitView(m,force){
+  const p=cur(),list=propsOn(p,m).filter(hasLoc);
+  const cw=canvas.clientWidth||800,ch=canvas.clientHeight||500,fr=frameRect(cw,ch,aspectOf(m));
+  if(!list.length){const lat=41.40,lng=-74.31;return{lat,lng,span:spanForMiles(30,lat),mid:m.id}}
+  let x0=1e9,x1=-1e9,y0=1e9,y1=-1e9;
+  for(const x of list){const X=wx(x.lng,0),Y=wy(x.lat,0);x0=Math.min(x0,X);x1=Math.max(x1,X);y0=Math.min(y0,Y);y1=Math.max(y1,Y)}
+  const lat=latOf((y0+y1)/2,0),lng=lngOf((x0+x1)/2,0);
+  const span=Math.max((x1-x0)/.7,(y1-y0)/.62*(fr.w/fr.h),spanForMiles(m.miles||1,lat));
+  return{lat,lng,span,mid:m.id};
+}
+let viewSaveT=0;
+function saveView(){clearTimeout(viewSaveT);viewSaveT=setTimeout(()=>{const m=curMap(),v=state.view;if(!m||!v||v.mid!==m.id)return;m.view={lat:v.lat,lng:v.lng,span:v.span};persist()},350)}
+function geom(){
+  const cw=canvas.clientWidth,ch=canvas.clientHeight,m=curMap(),fr=frameRect(cw,ch,aspectOf(m)),v=state.view;
+  const k=fr.w/v.span,X0=wx(v.lng,0),Y0=wy(v.lat,0);
+  return{cw,ch,fr,k,X0,Y0,
+    toXY:x=>({x:cw/2+(wx(x.lng,0)-X0)*k,y:ch/2+(wy(x.lat,0)-Y0)*k}),
+    toLL:(sx,sy)=>({lng:lngOf(X0+(sx-cw/2)/k,0),lat:latOf(Y0+(sy-ch/2)/k,0)})};
+}
+function screenSym(m,fr){const e=m.exp,px=exportPx(e);return clamp(LSIZE[e.labelSize]*(e.dpi/96)*(fr.w/px.w),.45,3.5)}
+function draw(){
+  raf=0;const p=cur();if(!p)return;
+  const dpr=window.devicePixelRatio||1,cw=canvas.clientWidth,ch=canvas.clientHeight;
+  if(!cw||!ch)return;
+  if(canvas.width!==Math.round(cw*dpr)||canvas.height!==Math.round(ch*dpr)){canvas.width=Math.round(cw*dpr);canvas.height=Math.round(ch*dpr)}
+  ensureView();
+  const m=curMap(),G=geom(),ctx=canvas.getContext('2d');
+  ctx.setTransform(1,0,0,1,0,0);ctx.fillStyle='#e4e7e3';ctx.fillRect(0,0,canvas.width,canvas.height);
+  const Z=Math.log2(G.k),{layers,err,pending}=layersFor(p,m.basemap);
+  const v={Z,cx:wx(state.view.lng,Z),cy:wy(state.view.lat,Z),w:canvas.width,h:canvas.height,r:dpr,tz:Math.round(Z+(dpr>1.4?.4:0))};
+  for(const L of layers)drawLayer(ctx,L,v);
+  const msg=$('#msg');
+  if(err||pending){msg.textContent=err||'Connecting to Google maps…';msg.style.display='block'}else msg.style.display='none';
+  $('#attr').textContent=attrText(p,m.basemap,layers);
+  // frame mask
+  const F=G.fr;ctx.save();ctx.scale(dpr,dpr);
+  ctx.fillStyle='rgba(20,24,29,.32)';ctx.beginPath();ctx.rect(0,0,cw,ch);ctx.rect(F.x,F.y,F.w,F.h);ctx.fill('evenodd');
+  ctx.strokeStyle='#fff';ctx.lineWidth=1.5;ctx.setLineDash([7,5]);ctx.strokeRect(F.x+.5,F.y+.5,F.w-1,F.h-1);ctx.setLineDash([]);
+  // pins
+  const s=screenSym(m,F);
+  let items=pinItems(p,m,G.toXY);
+  if(state.drag&&state.drag.pin){const d=state.drag;items=items.map(it=>it.prop.id===d.pin?{...it,x:d.x,y:d.y}:it)}
+  if(m.spread!==false)items=declutter(items,s,state.drag&&state.drag.pin);
+  const mpp=EARTH*Math.cos(state.view.lat*Math.PI/180)/TS*state.view.span/F.w;
+  ctx.save();ctx.translate(F.x,F.y);const deco=drawDecor(ctx,F.w,F.h,s,p,m,mpp,'',true).map(r=>({...r,x:r.x+F.x,y:r.y+F.y}));ctx.restore();
+  const placed=layoutLabels(ctx,items,s,{x:F.x,y:F.y,w:F.w,h:F.h},m.labels,deco);
+  drawPins(ctx,items,s);drawLabels(ctx,placed,s);
+  ctx.save();ctx.translate(F.x,F.y);ctx.beginPath();ctx.rect(0,0,F.w,F.h);ctx.clip();drawDecor(ctx,F.w,F.h,s,p,m,mpp,'');ctx.restore();
+  ctx.restore();
+  hits=items.map(it=>{const {R,L}=pinGeom(it.type,s);return{id:it.prop.id,x:it.x,y:it.y-L,r:Math.max(R+3,TOUCH?18:10),it}});
+  for(const pl of placed){const hI=hits.find(q=>q.id===pl.it.prop.id);if(hI)hI.rect=pl.rect}
+  $('#framecap').textContent='Export frame · '+exportCap(m.exp);
+}
+function hitAt(sx,sy){
+  for(let i=hits.length-1;i>=0;i--){const q=hits[i];if((sx-q.x)**2+(sy-q.y)**2<=q.r*q.r)return q;if(q.rect&&sx>=q.rect.x&&sx<=q.rect.x+q.rect.w&&sy>=q.rect.y&&sy<=q.rect.y+q.rect.h)return q}
+  return null;
+}
+function zoomAt(sx,sy,dz){
+  const G=geom(),ll=G.toLL(sx,sy),v=state.view;
+  const span=clamp(v.span/2**dz,1e-6,400);if(span===v.span)return;
+  v.span=span;const k=G.fr.w/span;
+  v.lng=lngOf(wx(ll.lng,0)-(sx-G.cw/2)/k,0);v.lat=latOf(wy(ll.lat,0)-(sy-G.ch/2)/k,0);
+  requestDraw();saveView();
+}
+function pos(e){const r=canvas.getBoundingClientRect();return{x:e.clientX-r.left,y:e.clientY-r.top}}
+const ptrs=new Map();let lastTap=null;
+canvas.addEventListener('pointerdown',e=>{
+  if(!cur())return;canvas.setPointerCapture(e.pointerId);const q=pos(e);ptrs.set(e.pointerId,q);hideTip();
+  if(ptrs.size===2){const [a,b]=[...ptrs.values()];state.drag={pinch:true,d:Math.hypot(a.x-b.x,a.y-b.y),mx:(a.x+b.x)/2,my:(a.y+b.y)/2};return}
+  const hp=state.adjust?hitAt(q.x,q.y):null;
+  if(hp){const it=hp.it;state.drag={pin:hp.id,x:it.x,y:it.y,ox:q.x-it.x,oy:q.y-it.y,moved:false}}
+  else{state.drag={pan:true,sx:q.x,sy:q.y,lx:q.x,ly:q.y,moved:false};canvas.classList.add('drag')}
+});
+canvas.addEventListener('pointermove',e=>{
+  const q=pos(e);
+  if(ptrs.has(e.pointerId))ptrs.set(e.pointerId,q);
+  const d=state.drag;
+  if(d&&d.pinch&&ptrs.size===2){const [a,b]=[...ptrs.values()],nd=Math.hypot(a.x-b.x,a.y-b.y);if(d.d>0)zoomAt(d.mx,d.my,Math.log2(nd/d.d));d.d=nd;return}
+  if(d&&d.pin){d.x=q.x-d.ox;d.y=q.y-d.oy;d.moved=true;requestDraw();return}
+  if(d&&d.pan){
+    const dx=q.x-d.lx,dy=q.y-d.ly;if(Math.abs(q.x-d.sx)+Math.abs(q.y-d.sy)>(e.pointerType==='mouse'?3:10))d.moved=true;
+    d.lx=q.x;d.ly=q.y;const G=geom(),v=state.view;
+    v.lng=lngOf(G.X0-dx/G.k,0);v.lat=latOf(clamp(G.Y0-dy/G.k,0,TS),0);requestDraw();saveView();return;
+  }
+  if(e.pointerType==='mouse'){const hp=hitAt(q.x,q.y);canvas.classList.toggle('overpin',!!hp&&!state.placing);if(hp)showTip(hp.id,q.x,q.y);else hideTip()}
+});
+function endPtr(e){
+  const q=pos(e);ptrs.delete(e.pointerId);const d=state.drag;canvas.classList.remove('drag');
+  if(!d)return;
+  if(d.pinch){if(ptrs.size===0)state.drag=null;return}
+  state.drag=null;
+  if(d.pin&&d.moved){const G=geom(),ll=G.toLL(d.x,d.y),id=d.pin;
+    commit(p=>{const x=p.props.find(y=>y.id===id);if(x){x.lat=ll.lat;x.lng=ll.lng;x.status='ok';x.precision='manual';x.source='Placed by hand'}});toast('Pin moved. Undo is available.');return}
+  if(d.pan&&!d.moved){
+    if(state.placing){const G=geom(),ll=G.toLL(q.x,q.y),id=state.placing;state.placing=null;
+      commit(p=>{const x=p.props.find(y=>y.id===id);if(x){x.lat=ll.lat;x.lng=ll.lng;x.status='ok';x.precision='manual';x.source='Placed by hand'}});return}
+    if(e.pointerType!=='mouse'){
+      // double-tap to zoom in (iOS doesn't send dblclick for touch)
+      const now=Date.now();
+      if(lastTap&&now-lastTap.t<320&&Math.hypot(q.x-lastTap.x,q.y-lastTap.y)<30){lastTap=null;hideTip();zoomAt(q.x,q.y,1);return}
+      lastTap={t:now,x:q.x,y:q.y};
+      const hp=hitAt(q.x,q.y);if(hp)showTip(hp.id,q.x,q.y);else hideTip()}
+  }
+  requestDraw();
+}
+canvas.addEventListener('pointerup',endPtr);canvas.addEventListener('pointercancel',endPtr);
+canvas.addEventListener('pointerleave',e=>{if(!state.drag&&e.pointerType==='mouse')hideTip()});
+// stop iOS Safari from scrolling or zooming the page while the map is being dragged or pinched
+canvas.addEventListener('touchmove',e=>e.preventDefault(),{passive:false});
+for(const ev of ['gesturestart','gesturechange','gestureend'])wrap.addEventListener(ev,e=>e.preventDefault());
+canvas.addEventListener('wheel',e=>{e.preventDefault();const q=pos(e);zoomAt(q.x,q.y,-e.deltaY*(e.deltaMode?0.06:0.0022))},{passive:false});
+canvas.addEventListener('dblclick',e=>{const q=pos(e);zoomAt(q.x,q.y,1)});
+$('#zin').onclick=()=>zoomAt(canvas.clientWidth/2,canvas.clientHeight/2,1);
+$('#zout').onclick=()=>zoomAt(canvas.clientWidth/2,canvas.clientHeight/2,-1);
+new ResizeObserver(()=>requestDraw()).observe(wrap);
+
+function showTip(id,sx,sy){
+  const p=cur(),x=p.props.find(y=>y.id===id);if(!x)return;
+  const tip=$('#tip'),T=TYPES[x.type];
+  const rows=p.fields.filter(f=>!p.hidden.includes(f)&&x.fields&&String(x.fields[f]??'').trim()!=='');
+  const ref=refSubject(p);
+  const dist=ref&&x.type!=='subject'&&hasLoc(x)?miles(ref,x).toFixed(2)+' mi from '+idLabel(p,ref):'';
+  tip.replaceChildren(...[
+    h('div',{class:'th'},h('span',{class:'badge',style:`background:${T.color};color:${T.ink}`},shortLabel(p,x)),idLabel(p,x)),
+    h('div',{class:'ta'},x.address||'(no address)'),
+    rows.length?h('table',{},rows.map(f=>h('tr',{},h('td',{},f),h('td',{},String(x.fields[f]))))):null,
+    dist?h('div',{class:'td'},dist):null,
+    x.precision==='approx'?h('div',{class:'td',style:'color:#9a5b00;font-weight:600'},'Approximate location — check the pin'):null
+  ].filter(Boolean));
+  tip.style.display='block';
+  const W=wrap.clientWidth,H=wrap.clientHeight,tw=tip.offsetWidth,th=tip.offsetHeight;
+  let lx=sx+16,ly=sy+14;if(lx+tw>W-8)lx=sx-tw-16;if(ly+th>H-8)ly=Math.max(8,H-th-8);
+  tip.style.left=Math.max(8,lx)+'px';tip.style.top=ly+'px';tipId=id;
+}
+function hideTip(){$('#tip').style.display='none';tipId=null}
+
+/* ---------- export ---------- */
+async function renderExport(p,m){
+  const e=m.exp,{w:W,h:H}=exportPx(e);
+  if(W<50||H<50||W>10000||H>10000)throw new Error('Image size must be between 50 and 10,000 pixels on each side.');
+  // iPhone/iPad Safari can't create canvases bigger than about 16.7 million pixels
+  if(IOS&&W*H>16777216)throw new Error('That image ('+W.toLocaleString()+' × '+H.toLocaleString()+' px) is too large for iPhone and iPad. Lower the size or dpi to about 16 million pixels in total.');
+  const v0=m.id===state.mid&&state.view?state.view:(m.view||fitView(m));
+  const span=v0.span,k=W/span,Z=Math.log2(k);
+  const sym=(e.dpi/96)*LSIZE[e.labelSize],tp=(e.dpi/96)*TSIZE[e.text];
+  const cv=document.createElement('canvas');cv.width=W;cv.height=H;const ctx=cv.getContext('2d');
+  const {layers,err}=layersFor(p,m.basemap);
+  if(err)throw new Error(err);
+  if(p.provider==='google'&&!layers.length)throw new Error('Google maps are still connecting. Try again in a moment.');
+  const v={Z,cx:wx(v0.lng,Z),cy:wy(v0.lat,Z),w:W,h:H,r:1,tz:Math.round(Z-Math.log2(tp))};
+  const waits=[];for(const L of layers)drawLayer(ctx,L,v,waits);
+  await Promise.race([Promise.all(waits),sleep(25000)]);
+  ctx.fillStyle='#e4e7e3';ctx.fillRect(0,0,W,H);
+  for(const L of layers)drawLayer(ctx,L,v);
+  const X0=wx(v0.lng,0),Y0=wy(v0.lat,0);
+  let items=pinItems(p,m,x=>({x:W/2+(wx(x.lng,0)-X0)*k,y:H/2+(wy(x.lat,0)-Y0)*k}));
+  if(m.spread!==false)items=declutter(items,sym);
+  let attr=attrText(p,m.basemap,layers);
+  if(p.provider==='google'){const g=await googleCopyright(layers[0].google,v0,span,W,H,Z).catch(()=>null);if(g)attr='Google · '+g}
+  const mPerPx=EARTH*Math.cos(v0.lat*Math.PI/180)/TS*span/W;
+  const deco=drawDecor(ctx,W,H,sym,p,m,mPerPx,attr,true);
+  const placed=layoutLabels(ctx,items,sym,{x:0,y:0,w:W,h:H},m.labels,deco);
+  drawPins(ctx,items,sym);drawLabels(ctx,placed,sym);
+  drawDecor(ctx,W,H,sym,p,m,mPerPx,attr);
+  let blob;
+  try{blob=await new Promise((res,rej)=>cv.toBlob(b=>b?res(b):rej(new Error('empty')),'image/png'))}
+  catch(x){throw new Error('The browser blocked reading the map tiles for export. Try another base map source in Settings.')}
+  return withDpi(blob,e.dpi);
+}
+async function googleCopyright(kind,v0,span,W,H,Z){
+  const t=gState[kind];if(!t||!t.token)return null;
+  const k=W/span,X0=wx(v0.lng,0),Y0=wy(v0.lat,0);
+  const west=lngOf(X0-W/2/k,0),east=lngOf(X0+W/2/k,0),north=latOf(Y0-H/2/k,0),south=latOf(Y0+H/2/k,0);
+  const u=`https://tile.googleapis.com/tile/v1/viewport?session=${t.token}&key=${encodeURIComponent(gKey())}&zoom=${Math.round(Z)}&north=${north}&south=${south}&east=${east}&west=${west}`;
+  const r=await fetch(u);if(!r.ok)return null;const j=await r.json();return j.copyright||null;
+}
+const CRC=(()=>{const t=new Uint32Array(256);for(let n=0;n<256;n++){let c=n;for(let k=0;k<8;k++)c=c&1?0xEDB88320^(c>>>1):c>>>1;t[n]=c>>>0}return t})();
+function crc32(b){let c=0xFFFFFFFF;for(let i=0;i<b.length;i++)c=CRC[(c^b[i])&255]^(c>>>8);return(c^0xFFFFFFFF)>>>0}
+async function withDpi(blob,dpi){
+  const a=new Uint8Array(await blob.arrayBuffer());
+  // strip any existing pHYs, then insert ours right after IHDR
+  const parts=[a.subarray(0,8)];let i=8;
+  while(i<a.length){const len=(a[i]<<24|a[i+1]<<16|a[i+2]<<8|a[i+3])>>>0,type=String.fromCharCode(a[i+4],a[i+5],a[i+6],a[i+7]),end=i+12+len;
+    if(type!=='pHYs')parts.push(a.subarray(i,end));
+    if(type==='IHDR'){const c=new Uint8Array(21),dv=new DataView(c.buffer),ppm=Math.round(dpi/.0254);dv.setUint32(0,9);c.set([112,72,89,115],4);dv.setUint32(8,ppm);dv.setUint32(12,ppm);c[16]=1;dv.setUint32(17,crc32(c.subarray(4,17)));parts.push(c)}
+    i=end}
+  return new Blob(parts,{type:'image/png'});
+}
+async function exportOne(m,copy,collect){
+  const p=cur();toast('Rendering '+m.name+'…',20000);
+  // Start rendering right away. Safari only allows clipboard writes that begin during the tap,
+  // so the image is handed to the clipboard as a promise instead of being awaited first.
+  const job=renderExport(p,m);job.catch(()=>{});
+  const name=safeName(p.name+' - '+m.name)+'.png';
+  try{
+    if(copy){
+      if(!(window.ClipboardItem&&navigator.clipboard&&navigator.clipboard.write))throw new Error('clipboard unavailable');
+      try{await navigator.clipboard.write([new ClipboardItem({'image/png':job})])}
+      catch(x){await job;throw x}
+      toast('Copied — paste into Word or PowerPoint.');
+      return;
+    }
+    const blob=await job;
+    if(collect){collect.push({blob,name});return}
+    const shared=deliverImages([{blob,name}]);
+    toast(shared?'Rendered '+m.name+'.':'Exported '+m.name+'.');
+  }catch(x){toast(copy&&/clipboard|ClipboardItem|denied|not allowed/i.test(String(x))?'This browser blocked copying images. Use Export PNG instead.':x.message,6000)}
+}
+async function exportAll(){
+  const p=cur();
+  if(IOS){
+    // one share sheet for every map instead of a separate download prompt for each
+    const files=[];for(const m of p.maps)await exportOne(m,false,files);
+    if(files.length){deliverImages(files);toast('Rendered '+files.length+' of '+p.maps.length+' maps.')}
+    return;
+  }
+  for(const m of p.maps){await exportOne(m);await sleep(600)}
+}
+
+/* ---------- geocoding ---------- */
+function jsonp(url,ms=9000){
+  return new Promise((res,rej)=>{
+    const cb='__cm'+Math.random().toString(36).slice(2),s=document.createElement('script');
+    const done=(f,v)=>{clearTimeout(t);window[cb]=()=>{};s.remove();f(v)};
+    const t=setTimeout(()=>done(rej,new Error('timeout')),ms);
+    window[cb]=d=>done(res,d);s.onerror=()=>done(rej,new Error('network'));
+    s.src=url+'&callback='+cb;document.head.append(s);
+  });
+}
+async function geoCensus(addr){
+  const d=await jsonp('https://geocoding.geo.census.gov/geocoder/locations/onelineaddress?benchmark=Public_AR_Current&format=jsonp&address='+encodeURIComponent(addr));
+  const m=d&&d.result&&d.result.addressMatches&&d.result.addressMatches[0];
+  if(!m)return null;
+  return{lat:+m.coordinates.y,lng:+m.coordinates.x,precision:'street',source:'US Census',matched:m.matchedAddress};
+}
+let lastNom=0;
+async function geoNom(addr){
+  const wait=lastNom+1100-Date.now();if(wait>0)await sleep(wait);lastNom=Date.now();
+  const r=await fetch('https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&countrycodes=us&q='+encodeURIComponent(addr));
+  if(!r.ok)throw new Error('OpenStreetMap lookup failed ('+r.status+')');
+  const x=(await r.json())[0];if(!x)return null;
+  const exact=x.category==='building'||x.type==='house'||x.addresstype==='building'||x.addresstype==='house';
+  return{lat:+x.lat,lng:+x.lon,precision:exact?'rooftop':'approx',source:'OpenStreetMap',matched:x.display_name};
+}
+async function geoFree(addr){let r=null;try{r=await geoCensus(addr)}catch(e){}if(r)return r;return geoNom(addr)}
+let gmLoad=null,gmAuthFail=false;
+function loadGM(key){
+  if(window.google&&window.google.maps&&window.google.maps.Geocoder)return Promise.resolve();
+  if(gmLoad&&gmLoad.key===key)return gmLoad.p;
+  const p=new Promise((res,rej)=>{window.__cmGM=()=>res();window.gm_authFailure=()=>{gmAuthFail=true};
+    const s=document.createElement('script');s.async=true;s.src='https://maps.googleapis.com/maps/api/js?key='+encodeURIComponent(key)+'&v=weekly&callback=__cmGM';
+    s.onerror=()=>rej(new Error('Could not load Google Maps. Check your connection.'));document.head.append(s)});
+  gmLoad={key,p};return p;
+}
+const fatal=m=>{const e=new Error(m);e.fatal=true;return e};
+async function geoGoogle(addr){
+  const key=gKey();if(!key)throw fatal('Add a Google API key in Settings, or switch the project to Free.');
+  await loadGM(key);if(gmAuthFail)throw fatal('Google rejected the API key.');
+  try{
+    const {results}=await new google.maps.Geocoder().geocode({address:addr,region:'us'});
+    const r=results&&results[0];if(!r)return null;const loc=r.geometry.location;
+    let prec={ROOFTOP:'rooftop',RANGE_INTERPOLATED:'street'}[r.geometry.location_type]||'approx';if(r.partial_match)prec='approx';
+    return{lat:loc.lat(),lng:loc.lng(),precision:prec,source:'Google',matched:r.formatted_address};
+  }catch(e){
+    const c=String(e&&(e.code||e.message));
+    if(/ZERO_RESULTS/.test(c))return null;
+    if(/REQUEST_DENIED/.test(c))throw fatal('Google denied the request — enable the Geocoding API for this key.');
+    if(/OVER_QUERY_LIMIT/.test(c)){await sleep(1500);throw new Error('Google rate limit — try again')}
+    throw e;
+  }
+}
+let gcBusy=false;
+async function runGeocoder(){
+  if(gcBusy)return;gcBusy=true;
+  try{
+    for(;;){
+      const p=cur();if(!p)break;
+      const pend=p.props.filter(x=>x.status==='pending');
+      const st=$('#gcStatus');
+      if(!pend.length){st.textContent='';break}
+      st.textContent='Locating '+pend.length+' address'+(pend.length>1?'es':'')+'…';
+      const prop=pend[0],provider=p.provider;let res=null,err=null;
+      try{res=await(provider==='google'?geoGoogle(prop.address):geoFree(prop.address))}catch(e){err=e}
+      const live=cur()&&cur().props.find(x=>x.id===prop.id);
+      if(live&&live.status==='pending'){
+        if(res){Object.assign(live,{lat:res.lat,lng:res.lng,status:'ok',precision:res.precision,source:res.source,matched:res.matched||''});delete live.error}
+        else{live.status='failed';live.error=err?(/fetch|network|timeout/i.test(err.message)?'Could not reach the address lookup service — check your internet connection':err.message):'Address not found'}
+        persist();renderSide();
+        if(state.fitPending&&!cur().props.some(x=>x.status==='pending')){state.fitPending=false;refit()}
+        requestDraw();
+      }
+      if(err&&err.fatal){for(const x of cur().props)if(x.status==='pending'){x.status='failed';x.error=err.message}persist();renderSide();toast(err.message,6000);break}
+    }
+  }finally{gcBusy=false;$('#gcStatus').textContent=''}
+}
+function refit(){const m=curMap();state.view=fitView(m);m.view={lat:state.view.lat,lng:state.view.lng,span:state.view.span};persist();requestDraw()}
+
+/* ---------- rendering UI ---------- */
+function renderAll(){renderTop();renderSide();renderTabs();renderToolbar();requestDraw()}
+function renderTop(){
+  const p=cur();$('#projName').textContent=p.name;document.title=p.name+' · Comp Map';
+  for(const b of $('#provSeg').children)b.classList.toggle('on',b.dataset.v===p.provider);
+  $('#undoBtn').disabled=!state.hist.undo.length;$('#redoBtn').disabled=!state.hist.redo.length;
+  $('#sampleNote').hidden=!p.sample;
+}
+function statusLine(p,x){
+  if(x.status==='pending')return h('span',{},'Locating…');
+  if(x.status==='failed')return h('span',{},h('span',{class:'bad',title:x.error||''},/reach/.test(x.error||'')?'Lookup failed':'Not found'),' · ',h('button',{class:'linkb',onclick:ev=>{ev.stopPropagation();startPlacing(x.id)}},'Place on map'));
+  const ref=refSubject(p);const d=ref&&x.type!=='subject'&&hasLoc(x)?' · '+miles(ref,x).toFixed(2)+' mi':'';
+  const P={rooftop:['okc','Rooftop'],street:['okc','Street-level'],approx:['warn','Approximate — check pin'],manual:['okc','Placed by hand']}[x.precision]||['okc','Located'];
+  return h('span',{},h('span',{class:P[0]},P[1]),d,
+    x.precision==='manual'&&x.address?[' · ',h('button',{class:'linkb',title:'Look up this address again and replace the hand-placed pin',onclick:ev=>{ev.stopPropagation();relocateOne(x.id)}},'Re-locate')]:null);
+}
+function relocateOne(id){
+  const p0=cur(),x0=p0.props.find(y=>y.id===id);if(!x0||!x0.address){toast('Add an address first.');return}
+  commit(p=>{const x=p.props.find(y=>y.id===id);if(x){x.status='pending';delete x.lat;delete x.lng;delete x.precision;delete x.error}});
+  toast('Looking up '+idLabel(p0,x0)+' again'+(p0.provider==='google'?' with Google':'')+'. Undo restores your pin.',4500);runGeocoder();
+}
+function renderSide(){
+  const p=cur(),box=$('#plist'),m=curMap();box.replaceChildren();
+  if(!p.props.length){box.append(h('div',{class:'empty'},h('p',{},h('b',{},'No properties yet.')),h('p',{class:'muted'},'Import an Excel file or add an address to start.'),h('p',{},h('button',{class:'linkb',onclick:downloadTemplate},'Download the Excel template'))));return}
+  const on=new Set(propsOn(p,m).map(x=>x.id));
+  for(const t of TK){
+    const list=p.props.filter(x=>x.type===t).sort((a,b)=>a.num-b.num);if(!list.length)continue;
+    box.append(h('div',{class:'grp'},h('span',{class:'dot',style:`background:${TYPES[t].color}`}),TYPES[t].plural,h('span',{class:'muted'},'· '+list.length)));
+    for(const x of list){
+      const T=TYPES[x.type];
+      box.append(h('div',{class:'prow'+(on.has(x.id)?'':' off'),tabindex:0,title:on.has(x.id)?'Show on map':'Not on this map',
+        onclick:()=>focusProp(x.id),onkeydown:ev=>{if(ev.key==='Enter')focusProp(x.id)}},
+        h('span',{class:'badge',style:`background:${T.color};color:${T.ink}`},shortLabel(p,x)),
+        h('div',{},h('div',{class:'addr'},x.address||'(no address)'),h('div',{class:'meta'},statusLine(p,x),on.has(x.id)?'':' · not on this map')),
+        h('div',{class:'racts'},
+          h('button',{title:on.has(x.id)?'Hide from this map':'Show on this map',onclick:ev=>{ev.stopPropagation();togglePropOnMap(x.id)}},on.has(x.id)?'Hide':'Show'),
+          h('button',{title:'Edit',onclick:ev=>{ev.stopPropagation();editProp(x.id)}},'Edit'),
+          h('button',{title:'Delete',onclick:ev=>{ev.stopPropagation();delProp(x.id)}},'Delete'))
+      ));
+    }
+  }
+}
+function renderTabs(){
+  const p=cur(),nav=$('#tabs');nav.replaceChildren();
+  for(const m of p.maps){
+    const n=propsOn(p,m).length,on=m.id===state.mid;
+    nav.append(h('button',{class:'tab'+(on?' on':''),onclick:()=>{if(on)mapMenu(m.id);else selectMap(m.id)},title:on?'Map options':'Open map'},m.name,h('span',{class:'cnt'},String(n)),on?h('span',{class:'cnt'},'▾'):null));
+  }
+  nav.append(h('button',{class:'tab add',onclick:newMapDlg},'+ New map'));
+}
+function renderToolbar(){
+  const p=cur(),m=curMap(),tb=$('#toolbar');tb.replaceChildren();
+  const seg=h('div',{class:'seg',title:'Base map'},[['street','Street'],['aerial','Aerial'],['hybrid','Hybrid']].map(([v,l])=>h('button',{class:m.basemap===v?'on':'',onclick:()=>commit(()=>{curMap().basemap=v})},l)));
+  const shown=TK.filter(t=>t==='subject'||p.props.some(x=>x.type===t));
+  const chips=h('div',{class:'chips',role:'group','aria-label':'Property types on this map'},h('span',{class:'lbl'},'On this map:'),
+    shown.map(t=>{const on=m.types.includes(t),T=TYPES[t],tot=p.props.filter(x=>x.type===t).length,vis=on?propsOn(p,m).filter(x=>x.type===t).length:0;
+      return h('button',{class:'chip'+(on?' on':''),'aria-pressed':on?'true':'false',title:(on?'Hide ':'Show ')+T.plural.toLowerCase()+' on this map',style:on?`border-color:${T.color}`:'',onclick:()=>toggleType(t)},
+        h('span',{class:'sw',style:on?`background:${T.color};border-color:${T.color}`:''}),T.plural,tot?h('span',{class:'n'},on&&vis!==tot?vis+' of '+tot:String(tot)):null)}),
+    h('button',{class:'btn ghost',onclick:showOnDlg,title:'Turn individual properties on or off'},'Choose pins…'));
+  tb.append(chips,h('div',{class:'tbbreak'}),seg,
+    h('select',{title:'Pin labels',onchange:ev=>commit(()=>{curMap().labels=ev.target.value})},[['auto','Labels: auto-fit'],['full','Labels: full'],['short','Labels: short'],['none','Pins only']].map(([v,l])=>h('option',{value:v,selected:m.labels===v},l))),
+    h('button',{class:'btn',onclick:()=>{refit();toast('Fitted to the pins on this map.')}},'Fit pins'),
+    h('button',{class:'btn'+(m.spread!==false?' on':''),title:'Spread overlapping pins apart, with a leader line to each exact location','aria-pressed':m.spread!==false?'true':'false',onclick:()=>commit(()=>{const mm=curMap();mm.spread=mm.spread===false})},'Spread overlapping'),
+    h('button',{class:'btn'+(state.adjust?' on':''),onclick:()=>{state.adjust=!state.adjust;state.placing=null;renderToolbar();updateHint()}},state.adjust?'Done adjusting':'Adjust pins'),
+    h('span',{class:'sp'}),
+    h('button',{class:'btn',onclick:exportDlg,title:'Image size, export options and Export all maps'},exportCap(m.exp)),
+    h('button',{class:'btn pri',onclick:()=>exportOne(curMap())},'Export PNG')
+  );
+  updateHint();
+}
+function updateHint(){
+  const hn=$('#hint');canvas.classList.toggle('place',!!state.placing);canvas.classList.toggle('adjust',state.adjust&&!state.placing);
+  if(state.placing){const x=cur().props.find(y=>y.id===state.placing);hn.replaceChildren(TAP+' the map to place '+(x?idLabel(cur(),x):'the property'),h('button',{onclick:()=>{state.placing=null;updateHint()}},'Cancel'));hn.style.display='block'}
+  else if(state.adjust){hn.replaceChildren('Drag any pin to correct its location');hn.style.display='block'}
+  else hn.style.display='none';
+}
+function toggleType(t){
+  commit(p=>{const m=p.maps.find(z=>z.id===state.mid)||p.maps[0];
+    if(m.types.includes(t))m.types=m.types.filter(k=>k!==t);
+    else{m.types.push(t);const ids=new Set(p.props.filter(x=>x.type===t).map(x=>x.id));m.excluded=m.excluded.filter(e=>!ids.has(e))}});
+}
+function togglePropOnMap(id){
+  const p0=cur(),x0=p0.props.find(y=>y.id===id);if(!x0)return;
+  const wasOn=propsOn(p0,curMap()).includes(x0);
+  commit(p=>{const m=p.maps.find(z=>z.id===state.mid)||p.maps[0],x=p.props.find(y=>y.id===id);
+    if(wasOn){m.excluded.push(id);return}
+    if(m.types.includes(x.type)){m.excluded=m.excluded.filter(e=>e!==id);return}
+    // type was off: turn it on with only this property showing
+    m.types.push(x.type);
+    for(const y of p.props)if(y.type===x.type&&y.id!==id&&!m.excluded.includes(y.id))m.excluded.push(y.id);
+    m.excluded=m.excluded.filter(e=>e!==id);
+  });
+  toast((wasOn?'Hid ':'Showing ')+idLabel(p0,x0)+(wasOn?' on ':' on ')+curMap().name+'.');
+}
+function selectMap(id){state.mid=id;state.view=null;state.placing=null;hideTip();persist();renderAll()}
+function focusProp(id){
+  const p=cur(),x=p.props.find(y=>y.id===id);if(!x)return;
+  if(!hasLoc(x)){if(x.status==='failed')startPlacing(id);else toast('Still locating this address.');return}
+  const m=curMap();
+  if(!propsOn(p,m).includes(x)){toast(idLabel(p,x)+' is not on this map. Use its Show button to add it.');}
+  ensureView();state.view.lat=x.lat;state.view.lng=x.lng;saveView();requestDraw();
+  setTimeout(()=>{const G=geom();const q=G.toXY(x);if(propsOn(p,m).includes(x))showTip(id,q.x,q.y-20)},60);
+}
+function startPlacing(id){state.placing=id;state.adjust=false;renderToolbar();toast(TAP+' the map where the property is.')}
+
+/* ---------- modal ---------- */
+function openModal(title,body,buttons,wide){
+  const md=$('#modal');
+  const dlg=h('div',{class:'dlg'+(wide?' wide':''),role:'dialog','aria-modal':'true'},
+    h('header',{},h('h3',{},title),h('button',{class:'btn ghost',onclick:closeModal,'aria-label':'Close'},'Close')),
+    h('div',{class:'body'},body),
+    buttons&&buttons.length?h('footer',{},buttons.map(b=>h('button',{class:'btn'+(b.pri?' pri':'')+(b.danger?' danger':''),onclick:b.on},b.label))):null);
+  md.replaceChildren(dlg);md.classList.add('open');
+  const f=dlg.querySelector('.body input, .body select, .body textarea');if(f&&!TOUCH)setTimeout(()=>f.focus(),30);
+}
+function closeModal(){$('#modal').classList.remove('open');$('#modal').replaceChildren()}
+$('#modal').addEventListener('pointerdown',e=>{if(e.target.id==='modal')closeModal()});
+function confirmDlg(title,text,label,fn){openModal(title,h('p',{},text),[{label:'Cancel',on:closeModal},{label,danger:true,pri:false,on:()=>{closeModal();fn()}}])}
+const fld=(label,input)=>h('label',{class:'f'},h('span',{},label),input);
+
+/* ---------- property add / edit ---------- */
+function editProp(id){
+  const p=cur(),x=id?p.props.find(y=>y.id===id):null,isNew=!x;
+  const type=h('select',{},TK.map(t=>h('option',{value:t,selected:x?x.type===t:t==='improved'},TYPES[t].name)));
+  const num=h('input',{type:'number',min:1,step:1,value:String(x?x.num:nextNum(p,'improved'))});
+  type.onchange=()=>{if(isNew||type.value!==x.type)num.value=String(nextNum(p,type.value,x))};
+  const addr=h('input',{type:'text',value:x?x.address:'',placeholder:'123 Main St, Goshen, NY 10924'});
+  const lat=h('input',{type:'number',step:'any',value:x&&hasLoc(x)?String(+x.lat.toFixed(6)):'',placeholder:'optional'});
+  const lng=h('input',{type:'number',step:'any',value:x&&hasLoc(x)?String(+x.lng.toFixed(6)):'',placeholder:'optional'});
+  const vals={};const fbox=h('div',{});
+  const addRow=(name,val)=>{const inp=h('input',{type:'text',value:val||''});vals[name]=inp;fbox.append(h('div',{class:'fieldrow'},h('label',{},name),inp))};
+  for(const f of p.fields)addRow(f,x&&x.fields?x.fields[f]:'');
+  const nf=h('input',{type:'text',placeholder:'New field name, e.g. Sale Price'}),nv=h('input',{type:'text',placeholder:'Value'});
+  const body=h('div',{},
+    h('div',{class:'row2'},fld('Type',type),fld('Number',num)),
+    fld('Full address',addr),
+    h('div',{class:'row2'},fld('Latitude',lat),fld('Longitude',lng)),
+    h('p',{class:'note'},'Leave latitude and longitude empty to locate the address automatically. Filling them in places the pin exactly.'),
+    h('h4',{style:'margin:16px 0 4px'},'Details shown on hover'),fbox,
+    h('div',{class:'fieldrow'},nf,h('div',{style:'display:flex;gap:6px'},nv,h('button',{class:'btn',onclick:()=>{const n=nf.value.trim();if(!n)return;if(vals[n]){vals[n].value=nv.value;}else addRow(n,nv.value);nf.value='';nv.value='';nf.focus()}},'Add')))
+  );
+  const save=()=>{
+    const a=addr.value.trim();if(!a&&!(lat.value&&lng.value)){toast('Enter an address or coordinates.');return}
+    const t=type.value;let n=Math.max(1,Math.round(+num.value||1));
+    const la=parseFloat(lat.value),lo=parseFloat(lng.value),hasLL=Number.isFinite(la)&&Number.isFinite(lo);
+    if(nf.value.trim()){const k=nf.value.trim();if(!vals[k])addRow(k,nv.value)}
+    commit(p=>{
+      let y=isNew?{id:uid(),fields:{}}:p.props.find(z=>z.id===id);if(!y)return;
+      const clash=p.props.find(z=>z!==y&&z.type===t&&z.num===n);
+      if(clash){
+        if(!isNew&&y.type===t)clash.num=y.num;
+        else{const used=new Set(p.props.filter(z=>z.type===t&&z!==clash).map(z=>z.num));used.add(n);let k=1;while(used.has(k))k++;clash.num=k}
+      }
+      const oldAddr=y.address,hadLoc=hasLoc(y),oldLat=y.lat,oldLng=y.lng;
+      y.type=t;y.num=n;y.address=a;
+      for(const [k,inp] of Object.entries(vals)){y.fields[k]=inp.value;if(!p.fields.includes(k))p.fields.push(k)}
+      const llChanged=hasLL&&(isNew||!hadLoc||Math.abs(la-oldLat)>1e-7||Math.abs(lo-oldLng)>1e-7);
+      if(llChanged){y.lat=la;y.lng=lo;y.status='ok';y.precision='manual';y.source='Entered coordinates'}
+      else if(isNew||a!==oldAddr||(!hasLL&&hadLoc)){y.status='pending';delete y.lat;delete y.lng;delete y.precision}
+      if(isNew)p.props.push(y);
+    });
+    closeModal();runGeocoder();
+  };
+  openModal(isNew?'Add property':'Edit '+idLabel(p,x),body,[{label:'Cancel',on:closeModal},{label:isNew?'Add property':'Save',pri:true,on:save}]);
+}
+function delProp(id){
+  const p=cur(),x=p.props.find(y=>y.id===id);if(!x)return;
+  commit(p=>{p.props=p.props.filter(y=>y.id!==id);for(const m of p.maps)m.excluded=m.excluded.filter(e=>e!==id)});
+  toast('Deleted '+idLabel(p,x)+'. Undo is available.');
+}
+
+/* ---------- maps ---------- */
+function newMapDlg(){
+  const p=cur();
+  const tpl=h('select',{},TEMPLATES.map(t=>h('option',{value:t.id},t.name)));
+  const name=h('input',{type:'text',value:TEMPLATES[0].name});
+  const checks={};const cbox=h('div',{class:'mapgrid'},TK.map(t=>{const c=h('input',{type:'checkbox',checked:TEMPLATES[0].types.includes(t)});checks[t]=c;return h('label',{class:'chk'},c,TYPES[t].plural)}));
+  tpl.onchange=()=>{const t=TEMPLATES.find(z=>z.id===tpl.value);name.value=t.id==='blank'?'New map':t.name;for(const k of TK)checks[k].checked=t.types.includes(k)};
+  openModal('New map',h('div',{},fld('Start from',tpl),fld('Map name',name),h('div',{class:'f'},h('span',{},'Property types on this map'),cbox),
+    h('p',{class:'note'},'New properties of these types appear on the map automatically. You can hide individual properties later.')),
+    [{label:'Cancel',on:closeModal},{label:'Create map',pri:true,on:()=>{
+      const t=TEMPLATES.find(z=>z.id===tpl.value),types=TK.filter(k=>checks[k].checked);
+      if(!types.length){toast('Pick at least one property type.');return}
+      const m=newMap({...t,types},name.value.trim()||t.name);
+      commit(p=>{p.maps.push(m)});closeModal();selectMap(m.id);
+    }}]);
+}
+function mapMenu(id){
+  const p=cur(),m=p.maps.find(z=>z.id===id);
+  const name=h('input',{type:'text',value:m.name});
+  openModal('Map options',h('div',{},fld('Map name',name),
+    h('p',{class:'note'},'Each map remembers its own view, base map, labels and image size.')),
+    [{label:'Delete map',danger:true,on:()=>{if(p.maps.length<2){toast('A project needs at least one map.');return}closeModal();confirmDlg('Delete map?','“'+m.name+'” will be removed from this project. Properties are kept.','Delete map',()=>{commit(p=>{p.maps=p.maps.filter(z=>z.id!==id)});selectMap(cur().maps[0].id)})}},
+     {label:'Duplicate',on:()=>{const c=JSON.parse(JSON.stringify(m));c.id=uid();c.name=m.name+' (copy)';commit(p=>{p.maps.splice(p.maps.indexOf(p.maps.find(z=>z.id===id))+1,0,c)});closeModal();selectMap(c.id)}},
+     {label:'Save',pri:true,on:()=>{const n=name.value.trim();if(n)commit(p=>{p.maps.find(z=>z.id===id).name=n});closeModal()}}]);
+}
+function showOnDlg(){
+  const p=cur(),m=curMap();
+  const types={},indiv={};
+  const ibox=h('div',{});
+  const drawIndiv=()=>{ibox.replaceChildren();
+    for(const x of sortedProps(p)){if(!types[x.type].checked)continue;const c=h('input',{type:'checkbox',checked:indiv[x.id]?indiv[x.id].checked:!m.excluded.includes(x.id)});indiv[x.id]=c;
+      ibox.append(h('label',{class:'chk'},c,h('span',{class:'badge',style:`background:${TYPES[x.type].color};color:${TYPES[x.type].ink};min-width:30px;height:22px;font-size:12px`},shortLabel(p,x)),h('span',{style:'overflow-wrap:anywhere'},x.address)))}
+    if(!ibox.children.length)ibox.append(h('p',{class:'note'},'No properties of the selected types yet.'))};
+  const tbox=h('div',{class:'mapgrid'},TK.map(t=>{const c=h('input',{type:'checkbox',checked:m.types.includes(t),onchange:drawIndiv});types[t]=c;return h('label',{class:'chk'},c,TYPES[t].plural)}));
+  drawIndiv();
+  openModal('Show on “'+m.name+'”',h('div',{},h('div',{class:'f'},h('span',{},'Property types'),tbox),h('div',{class:'f'},h('span',{},'Individual properties'),ibox)),
+    [{label:'Cancel',on:closeModal},{label:'Apply',pri:true,on:()=>{
+      const t=TK.filter(k=>types[k].checked);
+      commit(p=>{const mm=p.maps.find(z=>z.id===m.id);mm.types=t;mm.excluded=p.props.filter(x=>indiv[x.id]&&!indiv[x.id].checked).map(x=>x.id)});closeModal();
+    }}]);
+}
+function exportDlg(){
+  const p=cur(),m=curMap(),e={...m.exp};
+  const preset=h('select',{},[...PRESETS.map(z=>h('option',{value:z.id,selected:e.preset===z.id},z.name)),h('option',{value:'custom',selected:!PRESETS.some(z=>z.id===e.preset)},'Custom size')]);
+  const unit=h('select',{},[h('option',{value:'in',selected:e.unit==='in'},'Inches'),h('option',{value:'px',selected:e.unit==='px'},'Pixels')]);
+  const W=h('input',{type:'number',min:0,step:'any',value:String(e.w)}),H=h('input',{type:'number',min:0,step:'any',value:String(e.h)});
+  const D=h('input',{type:'number',min:72,max:600,step:1,value:String(e.dpi)});
+  const out=h('p',{class:'note'});
+  const ls=h('select',{},['small','medium','large'].map(v=>h('option',{value:v,selected:e.labelSize===v},v[0].toUpperCase()+v.slice(1))));
+  const ts=h('select',{},['small','medium','large'].map(v=>h('option',{value:v,selected:e.text===v},v[0].toUpperCase()+v.slice(1))));
+  const cb=k=>h('input',{type:'checkbox',checked:!!e[k]});
+  const C={legend:cb('legend'),north:cb('north'),scale:cb('scale'),title:cb('title')};
+  const read=()=>({preset:preset.value,unit:unit.value,w:+W.value,h:+H.value,dpi:Math.round(+D.value)||300,labelSize:ls.value,text:ts.value,legend:C.legend.checked,north:C.north.checked,scale:C.scale.checked,title:C.title.checked});
+  const upd=()=>{const r=read(),px=exportPx(r);out.textContent=`Output: ${px.w.toLocaleString()} × ${px.h.toLocaleString()} pixels`+(r.unit==='in'?` — inserts at ${+r.w.toFixed(2)} × ${+r.h.toFixed(2)} in`:'')};
+  preset.onchange=()=>{const z=PRESETS.find(q=>q.id===preset.value);if(z){unit.value=z.unit;W.value=z.w;H.value=z.h;D.value=z.dpi}upd()};
+  unit.onchange=()=>{const d=+D.value||300;if(unit.value==='px'){W.value=Math.round(+W.value*d);H.value=Math.round(+H.value*d)}else{W.value=+(+W.value/d).toFixed(2);H.value=+(+H.value/d).toFixed(2)}preset.value='custom';upd()};
+  for(const i of [W,H,D])i.oninput=()=>{preset.value='custom';upd()};
+  upd();
+  const apply=all=>{const r=read();const px=exportPx(r);if(px.w<50||px.h<50||px.w>10000||px.h>10000){toast('Size must be 50–10,000 pixels per side.');return false}
+    commit(p=>{for(const mm of (all?p.maps:[p.maps.find(z=>z.id===m.id)]))mm.exp={...r}});return true};
+  openModal('Image size and export',h('div',{},
+    fld('Preset',preset),h('div',{class:'row2'},fld('Units',unit),fld('Width',W),fld('Height',H),fld('Resolution (dpi)',D)),out,
+    h('div',{class:'row2'},fld('Pin and label size',ls),fld('Base map text size',ts)),
+    h('div',{class:'mapgrid'},h('label',{class:'chk'},C.legend,'Legend'),h('label',{class:'chk'},C.north,'North arrow'),h('label',{class:'chk'},C.scale,'Scale bar'),h('label',{class:'chk'},C.title,'Map name as title')),
+    h('p',{class:'note'},'The dashed frame on the map shows exactly what will be exported. Images carry their dpi, so Word and PowerPoint insert them at the size you set.')),
+    [{label:'Apply to all maps',on:()=>{if(apply(true)){closeModal();toast('Applied to every map in the project.')}}},
+     {label:'Export all maps',on:async()=>{if(apply(false)){closeModal();await exportAll()}}},
+     {label:'Copy image',on:async()=>{if(apply(false)){closeModal();await exportOne(curMap(),true)}}},
+     {label:'Apply',on:()=>{if(apply(false))closeModal()}},
+     {label:'Export PNG',pri:true,on:async()=>{if(apply(false)){closeModal();await exportOne(curMap())}}}]);
+}
+
+/* ---------- import ---------- */
+function parseCSV(text){
+  const rows=[];let row=[],f='',q=false;
+  for(let i=0;i<text.length;i++){const c=text[i];
+    if(q){if(c==='"'){if(text[i+1]==='"'){f+='"';i++}else q=false}else f+=c}
+    else if(c==='"')q=true;else if(c===','){row.push(f);f=''}
+    else if(c==='\n'||c==='\r'){if(c==='\r'&&text[i+1]==='\n')i++;row.push(f);rows.push(row);row=[];f=''}
+    else f+=c}
+  if(f!==''||row.length){row.push(f);rows.push(row)}
+  return rows.filter(r=>r.some(v=>String(v).trim()!==''));
+}
+function rowsToObjects(aoa){
+  const hdr=(aoa[0]||[]).map((x,i)=>String(x??'').trim()||('Column '+(i+1)));
+  const seen={};const H=hdr.map(x=>{if(seen[x]){seen[x]++;return x+' ('+seen[x]+')'}seen[x]=1;return x});
+  return{headers:H,rows:aoa.slice(1).map(r=>Object.fromEntries(H.map((k,i)=>[k,String(r[i]??'').trim()]))).filter(o=>Object.values(o).some(v=>v!==''))};
+}
+$('#importBtn').onclick=()=>$('#fileIn').click();
+$('#fileIn').onchange=async ev=>{
+  const f=ev.target.files[0];ev.target.value='';if(!f)return;
+  try{
+    if(/\.csv$/i.test(f.name)){const d=rowsToObjects(parseCSV(await f.text()));importDlg(d,f.name);return}
+    if(!window.XLSX){toast('The Excel reader did not load (it needs an internet connection). Save the sheet as CSV and import that instead.',7000);return}
+    const wb=XLSX.read(new Uint8Array(await f.arrayBuffer()),{type:'array',cellDates:false});
+    const pick=name=>importDlg(rowsToObjects(XLSX.utils.sheet_to_json(wb.Sheets[name],{header:1,raw:false,defval:''})),f.name+' · '+name);
+    if(wb.SheetNames.length===1)pick(wb.SheetNames[0]);
+    else{const s=h('select',{},wb.SheetNames.map(n=>h('option',{value:n},n)));openModal('Choose a sheet',fld('Sheet',s),[{label:'Cancel',on:closeModal},{label:'Next',pri:true,on:()=>pick(s.value)}])}
+  }catch(x){toast('Could not read that file: '+x.message,6000)}
+};
+const norm=s=>String(s).toLowerCase().replace(/[^a-z0-9]/g,'');
+function guessCol(H,names){for(const n of names){const c=H.find(x=>norm(x)===n);if(c)return c}return''}
+function typeFromText(t){
+  t=String(t||'').toLowerCase().trim();if(!t)return null;
+  if(/subj/.test(t)||/^s\s*\d*$/.test(t))return'subject';
+  if(/land|vacant/.test(t)||/^l\s*\d*$/.test(t))return'land';
+  if(/rent|lease/.test(t)||/^r\s*\d*$/.test(t))return'rent';
+  if(/improved|sale/.test(t)||/^i\s*\d*$/.test(t))return'improved';
+  if(/other|listing/.test(t)||/^o\s*\d*$/.test(t))return'other';
+  return null;
+}
+function importDlg(data,label){
+  const p=cur(),H=data.headers;
+  if(!data.rows.length){toast('No rows found. Put column names in row 1 and one property per row.',6000);return}
+  const sel=(cur)=>h('select',{},[h('option',{value:''},'— none —'),...H.map(x=>h('option',{value:x,selected:x===cur},x))]);
+  const g={id:guessCol(H,['id','label','compid','comp','compno','compnumber','no','number']),type:guessCol(H,['type','comptype','category','compcategory']),
+    full:guessCol(H,['fulladdress','address','propertyaddress','siteaddress','location','locationaddress']),street:guessCol(H,['street','streetaddress','address1','addressline1']),
+    city:guessCol(H,['city','town','municipality']),st:guessCol(H,['state','st']),zip:guessCol(H,['zip','zipcode','postalcode','postal']),
+    lat:guessCol(H,['lat','latitude']),lng:guessCol(H,['lng','lon','long','longitude'])};
+  if(g.full&&!g.street&&(g.city||g.zip)){const v=data.rows[0][g.full];if(v&&!/,/.test(v)){g.street=g.full;g.full=''}}
+  const S={};for(const k of Object.keys(g))S[k]=sel(g[k]);
+  const defType=h('select',{},TK.map(t=>h('option',{value:t,selected:t==='improved'},TYPES[t].name)));
+  const upd=h('input',{type:'checkbox',checked:true});
+  const fchecks={};const fbox=h('div',{class:'mapgrid'});
+  const prev=h('div',{class:'scroll'});
+  const mapped=()=>new Set(Object.values(S).map(s=>s.value).filter(Boolean));
+  const drawFields=()=>{fbox.replaceChildren();const used=mapped();for(const c of H){if(used.has(c))continue;if(!fchecks[c])fchecks[c]=h('input',{type:'checkbox',checked:true});fbox.append(h('label',{class:'chk'},fchecks[c],c))}if(!fbox.children.length)fbox.append(h('p',{class:'note'},'No extra columns.'))};
+  const addrOf=r=>{const v=k=>S[k].value?String(r[S[k].value]||'').trim():'';const street=v('street')||v('full');if(v('street')||(!v('full')&&(v('city')||v('zip')))){return[street,v('city'),[v('st'),v('zip')].filter(Boolean).join(' ')].filter(Boolean).join(', ')}return v('full')};
+  const typeOf=r=>{const v=k=>S[k].value?r[S[k].value]:'';return typeFromText(v('type'))||typeFromText(v('id'))||defType.value};
+  const numOf=r=>{const v=S.id.value?String(r[S.id.value]||''):'';const m=v.match(/(\d+)\s*$/);return m?+m[1]:null};
+  const drawPrev=()=>{prev.replaceChildren(h('table',{class:'tbl'},h('tr',{},h('th',{},'ID'),h('th',{},'Address')),data.rows.slice(0,5).map(r=>{const t=typeOf(r),n=numOf(r);return h('tr',{},h('td',{},t==='subject'?'Subject'+(n&&n>1?' '+n:''):TYPES[t].name+' '+(n||'(next)')),h('td',{},addrOf(r)||'(missing)'))})))};
+  for(const s of Object.values(S))s.addEventListener('change',()=>{drawFields();drawPrev()});defType.onchange=drawPrev;
+  drawFields();drawPrev();
+  const body=h('div',{},
+    h('p',{class:'note'},label+' · '+data.rows.length+' row'+(data.rows.length>1?'s':'')),
+    h('div',{class:'row2'},fld('ID column',S.id),fld('Type column',S.type),fld('Type when not stated',defType)),
+    h('div',{class:'row2'},fld('Full address',S.full),fld('Street',S.street),fld('City',S.city),fld('State',S.st),fld('ZIP',S.zip)),
+    h('div',{class:'row2'},fld('Latitude (optional)',S.lat),fld('Longitude (optional)',S.lng)),
+    h('div',{class:'f'},h('span',{},'Columns to show on hover'),fbox),
+    h('label',{class:'chk'},upd,'Update existing properties that have the same ID'),
+    h('div',{class:'f'},h('span',{},'Preview'),prev));
+  openModal('Import properties',body,[{label:'Cancel',on:closeModal},{label:'Import '+data.rows.length,pri:true,on:()=>{
+    const fcols=H.filter(c=>fchecks[c]&&fchecks[c].checked&&!mapped().has(c));
+    let added=0,updated=0,skipped=0;
+    commit(p=>{
+      for(const c of fcols)if(!p.fields.includes(c))p.fields.push(c);
+      for(const r of data.rows){
+        const address=addrOf(r);const la=S.lat.value?parseFloat(r[S.lat.value]):NaN,lo=S.lng.value?parseFloat(r[S.lng.value]):NaN,hasLL=Number.isFinite(la)&&Number.isFinite(lo);
+        if(!address&&!hasLL){skipped++;continue}
+        const t=typeOf(r);let n=numOf(r);if(!n&&t==='subject'&&!p.props.some(z=>z.type==='subject'&&z.num!==1))n=1;
+        let y=n&&upd.checked?p.props.find(z=>z.type===t&&z.num===n):null;
+        if(y)updated++;else{if(!n||p.props.some(z=>z.type===t&&z.num===n))n=nextNum(p,t);y={id:uid(),type:t,num:n,fields:{}};p.props.push(y);added++}
+        if(y.address!==address||hasLL){y.address=address;if(hasLL){y.lat=la;y.lng=lo;y.status='ok';y.precision='manual';y.source='From spreadsheet'}else{y.status='pending';delete y.lat;delete y.lng}}
+        for(const c of fcols)y.fields[c]=r[c];
+      }
+    });
+    closeModal();state.fitPending=true;
+    toast(`Imported: ${added} added${updated?', '+updated+' updated':''}${skipped?', '+skipped+' skipped (no address)':''}.`,5000);
+    if(!cur().props.some(x=>x.status==='pending')){state.fitPending=false;refit()}
+    runGeocoder();
+  }}],true);
+}
+function downloadTemplate(){
+  const aoa=[['ID','Type','Full Address','Sale Price','Sale Date','GBA (SF)','Site (Acres)','Year Built','Latitude','Longitude'],
+    ['Subject','Subject','123 Main St, Goshen, NY 10924','','','12,500','2.1','1987','',''],
+    ['Comp 1','Improved Sale','45 Elm St, Middletown, NY 10940','$1,850,000','3/14/2026','11,200','1.8','1992','',''],
+    ['Comp 1','Land Sale','Route 17M, Goshen, NY 10924','$410,000','1/9/2026','','5.2','','41.3920','-74.3510'],
+    ['Comp 1','Rent Comp','8 Park Pl, Chester, NY 10918','$18.50/SF NNN','','4,800','','','','']];
+  if(window.XLSX){const ws=XLSX.utils.aoa_to_sheet(aoa);ws['!cols']=aoa[0].map((c,i)=>({wch:i===2?36:14}));const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,ws,'Properties');XLSX.writeFile(wb,'comp-map-template.xlsx')}
+  else{const csv=aoa.map(r=>r.map(v=>/[",\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v).join(',')).join('\n');download(new Blob([csv],{type:'text/csv'}),'comp-map-template.csv')}
+}
+$('#tplBtn').onclick=downloadTemplate;
+
+/* ---------- fields, re-geocode, settings, projects ---------- */
+$('#fieldsBtn').onclick=()=>{
+  const p=cur();if(!p.fields.length){toast('No detail fields yet. Import a spreadsheet or add fields to a property.');return}
+  let order=p.fields.slice(),hidden=new Set(p.hidden);const box=h('div',{});
+  const drawL=()=>{box.replaceChildren(...order.map((f,i)=>{const c=h('input',{type:'checkbox',checked:!hidden.has(f),onchange:()=>{c.checked?hidden.delete(f):hidden.add(f)}});
+    return h('div',{class:'ordrow'},c,h('span',{},f),h('button',{title:'Move up',disabled:i===0,onclick:()=>{[order[i-1],order[i]]=[order[i],order[i-1]];drawL()}},'↑'),h('button',{title:'Move down',disabled:i===order.length-1,onclick:()=>{[order[i+1],order[i]]=[order[i],order[i+1]];drawL()}},'↓'))}))};
+  drawL();
+  openModal('Popup fields',h('div',{},h('p',{class:'note'},'Choose which details appear when you hover over a pin, and in what order.'),box),
+    [{label:'Cancel',on:closeModal},{label:'Save',pri:true,on:()=>{commit(p=>{p.fields=order;p.hidden=[...hidden]});closeModal()}}]);
+};
+$('#regeoBtn').onclick=()=>{
+  const p=cur(),src=p.provider==='google'?'Google':'the free services';
+  const cand=p.props.filter(x=>x.precision!=='manual'&&x.address);
+  if(!cand.length){toast('Nothing to re-locate. Hand-placed pins are kept as they are.');return}
+  confirmDlg('Re-locate addresses?',`${cand.length} address${cand.length>1?'es':''} will be looked up again using ${src}. Pins you placed by hand or entered as coordinates stay where they are.`,'Re-locate',()=>{
+    commit(p=>{for(const x of p.props)if(x.precision!=='manual'&&x.address){x.status='pending';delete x.lat;delete x.lng}});state.fitPending=false;runGeocoder()});
+};
+$('#provSeg').onclick=ev=>{
+  const v=ev.target.dataset&&ev.target.dataset.v;if(!v||v===cur().provider)return;
+  if(v==='google'&&!gKey()){settingsDlg('Add your Google API key to use Google maps and geocoding.');return}
+  commit(p=>{p.provider=v});
+  const n=cur().props.filter(x=>x.precision!=='manual'&&x.status==='ok'&&x.source!==(v==='google'?'Google':'')).length;
+  if(v==='google'&&n)toast(n+' pins were located with free services. Use “Re-locate addresses” to redo them with Google.',6500);
+};
+function settingsDlg(note){
+  const key=h('input',{type:'password',value:settings.googleKey,placeholder:HAS_BUILTIN?'Using the built-in key — leave empty':'AIza…',autocomplete:'off'});
+  const show=h('input',{type:'checkbox',onchange:()=>{key.type=show.checked?'text':'password'}});
+  const st=h('select',{},Object.entries(FREE.street).map(([k,v])=>h('option',{value:k,selected:settings.freeStreet===k},v.name)));
+  const ae=h('select',{},Object.entries(FREE.aerial).map(([k,v])=>h('option',{value:k,selected:settings.freeAerial===k},v.name)));
+  const res=h('p',{class:'note'});
+  const save=()=>{const nk=key.value.trim();if(nk!==settings.googleKey){settings.googleKey=nk;settings.gs={};for(const k in gState)delete gState[k];gmAuthFail=false}settings.freeStreet=st.value;settings.freeAerial=ae.value;saveSettings()};
+  openModal('Settings',h('div',{},
+    note?h('p',{style:'font-weight:600'},note):null,
+    h('h4',{style:'margin:6px 0'},'Google (accurate mode)'),
+    fld('Google Maps API key',key),HAS_BUILTIN?h('p',{class:'note',style:'color:var(--ok);font-weight:600'},'This site has a built-in Google key, so you can leave this empty. A key entered here is used in this browser instead.'):null,h('label',{class:'chk'},show,'Show key'),
+    h('p',{class:'note'},'In Google Cloud, enable the Map Tiles API, Maps JavaScript API and Geocoding API for this key, and set a daily quota so usage stays inside the free monthly allowance. The key is stored only in this browser — never in project files.'),
+    res,
+    h('h4',{style:'margin:18px 0 6px'},'Free mode map sources'),
+    h('div',{class:'row2'},fld('Street map',st),fld('Aerial imagery',ae)),
+    h('p',{class:'note'},'Free geocoding uses the U.S. Census geocoder, then OpenStreetMap as a fallback.')),
+    [{label:'Test Google key',on:async()=>{save();for(const k in gState)delete gState[k];settings.gs={};res.style.color='';res.textContent='Testing…';try{await createSession('roadmap',gKey());res.textContent='Key works for Google map tiles.';res.style.color='var(--ok)';requestDraw()}catch(e){res.textContent='Problem: '+e.message;res.style.color='var(--bad)'}}},
+     {label:'Save',pri:true,on:()=>{save();closeModal();requestDraw();toast('Settings saved.')}}]);
+}
+$('#settingsBtn').onclick=()=>settingsDlg();
+$('#saveFileBtn').onclick=()=>{const p=cur();download(new Blob([JSON.stringify({app:'comp-map',version:1,project:p},null,1)],{type:'application/json'}),safeName(p.name)+'.compmap.json');toast('Project file saved. Teammates can open it with Projects → Open project file.',5000)};
+function projectsDlg(){
+  const list=Object.values(projects).sort((a,b)=>b.updated-a.updated);
+  const name=h('input',{type:'text',placeholder:'e.g. 123 Main St – Goshen Retail'});
+  const tchecks={};const tbox=h('div',{class:'mapgrid'},TEMPLATES.filter(t=>t.id!=='blank').map(t=>{const c=h('input',{type:'checkbox',checked:['regional','neighborhood','improved'].includes(t.id)});tchecks[t.id]=c;return h('label',{class:'chk'},c,t.name)}));
+  const fmt=t=>new Date(t).toLocaleDateString(undefined,{month:'short',day:'numeric',year:'numeric'});
+  const body=h('div',{},
+    h('div',{class:'f'},h('span',{},'New project'),name),h('div',{class:'f'},h('span',{},'Starting maps'),tbox),
+    h('div',{style:'display:flex;gap:8px;flex-wrap:wrap;margin:6px 0 18px'},
+      h('button',{class:'btn pri',onclick:()=>{const p=newProject(name.value.trim()||'Untitled project',TEMPLATES.filter(t=>tchecks[t.id]&&tchecks[t.id].checked).map(t=>t.id));projects[p.id]=p;openProject(p.id);closeModal()}},'Create project'),
+      h('button',{class:'btn',onclick:()=>$('#projIn').click()},'Open project file'),
+      h('button',{class:'btn',onclick:()=>{closeModal();$('#saveFileBtn').onclick()}},'Save current project file')),
+    h('h4',{style:'margin:0 0 8px'},'Your projects'),
+    h('div',{class:'plist2'},list.map(p=>h('div',{class:'projrow'+(p.id===state.pid?' cur':'')},
+      h('div',{},h('b',{},p.name),h('span',{class:'meta'},`${p.props.length} properties · ${p.maps.length} maps · updated ${fmt(p.updated)}`)),
+      h('div',{style:'display:flex;gap:4px;flex-wrap:wrap'},
+        h('button',{class:'btn',onclick:()=>{openProject(p.id);closeModal()}},p.id===state.pid?'Open (current)':'Open'),
+        h('button',{class:'btn ghost',onclick:()=>{const c=JSON.parse(JSON.stringify(p));c.id=uid();c.name=p.name+' (copy)';c.updated=Date.now();delete c.sample;projects[c.id]=c;persist();projectsDlg()}},'Duplicate'),
+        h('button',{class:'btn ghost danger',onclick:()=>{if(Object.keys(projects).length<2){toast('Create another project before deleting this one.');return}confirmDlg('Delete project?','“'+p.name+'” and all of its maps will be deleted from this browser. Save a project file first if you may need it.','Delete project',()=>{delete projects[p.id];if(p.id===state.pid)openProject(Object.values(projects).sort((a,b)=>b.updated-a.updated)[0].id);persist()})}},'Delete')))))
+  );
+  openModal('Projects',body,null,true);
+}
+$('#projBtn').onclick=projectsDlg;
+$('#projIn').onchange=async ev=>{
+  const f=ev.target.files[0];ev.target.value='';if(!f)return;
+  try{
+    const j=JSON.parse(await f.text());const p=j&&j.project;
+    if(!p||!Array.isArray(p.props)||!Array.isArray(p.maps)||!p.maps.length)throw new Error('This is not a Comp Map project file.');
+    for(const m of p.maps){m.exp=Object.assign(defaultExp(),m.exp||{});m.excluded=m.excluded||[];m.types=m.types||['subject']}
+    p.fields=p.fields||[];p.hidden=p.hidden||[];
+    const finish=asCopy=>{if(asCopy){p.id=uid();p.name+=' (imported)'}p.updated=Date.now();projects[p.id]=p;openProject(p.id);closeModal();toast('Opened '+p.name+'.')};
+    if(projects[p.id])openModal('Project already here',h('p',{},'“'+projects[p.id].name+'” is already in this browser. Replace it with the version in the file, or keep both?'),[{label:'Cancel',on:closeModal},{label:'Keep both',on:()=>finish(true)},{label:'Replace',pri:true,on:()=>finish(false)}]);
+    else finish(false);
+  }catch(x){toast(x.message||'Could not open that file.',6000)}
+};
+function openProject(id){state.pid=id;state.hist={undo:[],redo:[]};const p=cur();state.mid=p.maps[0].id;state.view=null;state.placing=null;state.adjust=false;persist();renderAll();runGeocoder()}
+$('#undoBtn').onclick=undo;$('#redoBtn').onclick=redo;
+document.addEventListener('keydown',e=>{
+  if(e.key==='Escape'){if($('#modal').classList.contains('open'))closeModal();else if(state.placing){state.placing=null;updateHint()}else if(state.adjust){state.adjust=false;renderToolbar()}return}
+  const typing=/INPUT|TEXTAREA|SELECT/.test(document.activeElement&&document.activeElement.tagName);
+  if(typing||$('#modal').classList.contains('open'))return;
+  if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='z'){e.preventDefault();e.shiftKey?redo():undo()}
+  if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='y'){e.preventDefault();redo()}
+});
+$('#addBtn').onclick=()=>editProp(null);
+
+/* ---------- sample project ---------- */
+function sampleProject(){
+  const p=newProject('Sample – 112 Main St, Goshen',['regional','neighborhood','improved','land','rent']);p.sample=true;
+  p.fields=['Sale Price','Sale Date','GBA (SF)','Price / SF','Year Built','Site (Acres)','Asking Rent','Lease Type','Rentable SF'];
+  const add=(type,num,address,lat,lng,f)=>p.props.push({id:uid(),type,num,address,lat,lng,status:'ok',precision:'rooftop',source:'Sample',fields:f||{}});
+  add('subject',1,'112 Main St, Goshen, NY 10924',41.4021,-74.3243,{'GBA (SF)':'10,400','Year Built':'1984','Site (Acres)':'1.6'});
+  add('improved',1,'48 North St, Middletown, NY 10940',41.4459,-74.4229,{'Sale Price':'$1,425,000','Sale Date':'6/12/2026','GBA (SF)':'9,800','Price / SF':'$145.41','Year Built':'1988'});
+  add('improved',2,'211 Brookside Ave, Chester, NY 10918',41.3584,-74.2712,{'Sale Price':'$1,980,000','Sale Date':'3/3/2026','GBA (SF)':'13,400','Price / SF':'$147.76','Year Built':'1995'});
+  add('improved',3,'77 Hatfield Ln, Goshen, NY 10924',41.4352,-74.3317,{'Sale Price':'$1,150,000','Sale Date':'1/22/2026','GBA (SF)':'8,200','Price / SF':'$140.24','Year Built':'1979'});
+  add('improved',4,'19 Clinton St, Montgomery, NY 12549',41.5276,-74.2368,{'Sale Price':'$890,000','Sale Date':'9/30/2025','GBA (SF)':'6,500','Price / SF':'$136.92','Year Built':'1965'});
+  add('improved',5,'300 State Route 17A, Florida, NY 10921',41.3309,-74.357,{'Sale Price':'$2,300,000','Sale Date':'11/4/2025','GBA (SF)':'15,900','Price / SF':'$144.65','Year Built':'2001'});
+  add('land',1,'Craigville Rd, Goshen, NY 10924',41.428,-74.29,{'Sale Price':'$380,000','Sale Date':'4/18/2026','Site (Acres)':'4.2'});
+  add('land',2,'Pulaski Hwy, Goshen, NY 10924',41.38,-74.37,{'Sale Price':'$510,000','Sale Date':'12/2/2025','Site (Acres)':'6.8'});
+  add('land',3,'Dolsontown Rd, Middletown, NY 10940',41.4155,-74.412,{'Sale Price':'$295,000','Sale Date':'8/21/2025','Site (Acres)':'3.1'});
+  add('rent',1,'25 Greenwich Ave, Goshen, NY 10924',41.4045,-74.319,{'Asking Rent':'$18.50/SF','Lease Type':'NNN','Rentable SF':'5,000'});
+  add('rent',2,'15 King St, Middletown, NY 10940',41.4448,-74.417,{'Asking Rent':'$16.00/SF','Lease Type':'NNN','Rentable SF':'7,200'});
+  add('rent',3,'88 Main St, Chester, NY 10918',41.3605,-74.269,{'Asking Rent':'$19.25/SF','Lease Type':'Modified gross','Rentable SF':'3,600'});
+  p.maps[1].basemap='hybrid';
+  return p;
+}
+
+/* ---------- boot ---------- */
+if(!projects||!Object.keys(projects).length){const s=sampleProject();projects={[s.id]:s}}
+{const last=LS.get('cm.last',{});const pid=projects[last.pid]?last.pid:Object.values(projects).sort((a,b)=>b.updated-a.updated)[0].id;
+ state.pid=pid;const p=cur();state.mid=p.maps.some(m=>m.id===last.mid)?last.mid:p.maps[0].id;}
+renderAll();runGeocoder();
+if(document.fonts&&document.fonts.load)document.fonts.load('700 12px Figtree').then(()=>requestDraw()).catch(()=>{});
+window.__cm={get projects(){return projects},state,renderExport,exportPx,layoutLabels,parseCSV,rowsToObjects,typeFromText,importDlg,withDpi};
+}
+</script>
+</body>
+</html>
