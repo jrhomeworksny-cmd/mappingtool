@@ -70,7 +70,7 @@ button{cursor:pointer;-webkit-tap-highlight-color:transparent}
 #plist{overflow:auto;flex:1;padding:0 8px 12px}
 .grp{display:flex;align-items:center;gap:8px;font-weight:700;font-size:13px;padding:14px 6px 6px}
 .dot{width:10px;height:10px;border-radius:50%;flex:none}
-.prow{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:10px;align-items:start;padding:8px 6px;border-radius:8px;cursor:pointer}
+.prow{display:grid;grid-template-columns:auto minmax(0,1fr);row-gap:2px;gap:10px;align-items:start;padding:8px 6px;border-radius:8px;cursor:pointer}
 .prow:hover{background:var(--hover)}
 .prow.off{opacity:.55}
 .badge{display:inline-flex;align-items:center;justify-content:center;min-width:34px;height:24px;padding:0 6px;border-radius:5px;font-weight:800;font-size:13px}
@@ -78,9 +78,15 @@ button{cursor:pointer;-webkit-tap-highlight-color:transparent}
 .meta{font-size:12.5px;color:var(--muted)}
 .meta .warn{color:var(--warn);font-weight:600}.meta .bad{color:var(--bad);font-weight:600}.meta .okc{color:var(--ok)}
 .linkb{border:0;background:none;padding:0;color:var(--accent);font-weight:600;font-size:12.5px;text-decoration:underline;cursor:pointer}
-.racts{display:flex;gap:2px}
+.racts{display:flex;flex-wrap:wrap;gap:2px;grid-column:2;margin:-2px 0 0 -6px}
 .racts button{border:0;background:none;border-radius:6px;padding:4px 6px;font-size:12.5px;color:var(--muted);font-weight:600}
 .racts button:hover{background:var(--line);color:var(--ink)}
+.wblist{display:flex;flex-direction:column;gap:4px;max-height:min(52vh,420px);overflow:auto;margin-top:6px}
+.wbrow{display:flex;flex-direction:column;align-items:flex-start;gap:1px;width:100%;text-align:left;border:1px solid var(--line);background:var(--bg);border-radius:8px;padding:8px 12px}
+.wbrow:hover{background:var(--hover)}
+.wbrow.on{border-color:var(--accent);box-shadow:inset 3px 0 0 var(--accent)}
+.wbrow span{font-size:12.5px;color:var(--muted)}
+.wbrow:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
 .side-foot{border-top:1px solid var(--line);padding:10px 14px;display:flex;flex-wrap:wrap;gap:6px 14px}
 .empty{padding:28px 10px;text-align:center}
 .empty p{margin:4px 0}
@@ -353,6 +359,9 @@ function fullLabel(p,x,m){
 }
 function nextNum(p,type,skip){const used=new Set(p.props.filter(x=>x.type===type&&x!==skip).map(x=>x.num));let n=1;while(used.has(n))n++;return n}
 const hasLoc=x=>Number.isFinite(x.lat)&&Number.isFinite(x.lng);
+// Opens Google Maps Street View at the pin in a new tab (Google Maps offers "See more dates" there). Uses no API key.
+const streetViewUrl=x=>'https://www.google.com/maps/@?api=1&map_action=pano&viewpoint='+(+x.lat).toFixed(6)+','+(+x.lng).toFixed(6);
+function openStreetView(x){if(!hasLoc(x)){toast('Locate this property first, then open Street View.');return}window.open(streetViewUrl(x),'_blank','noopener')}
 function refSubject(p){return p.props.filter(x=>x.type==='subject'&&hasLoc(x)).sort((a,b)=>a.num-b.num)[0]}
 function miles(a,b){const R=3958.8,t=Math.PI/180,dl=(b.lat-a.lat)*t,dg=(b.lng-a.lng)*t;const q=Math.sin(dl/2)**2+Math.cos(a.lat*t)*Math.cos(b.lat*t)*Math.sin(dg/2)**2;return 2*R*Math.asin(Math.sqrt(q))}
 function sortedProps(p){return p.props.slice().sort((a,b)=>TK.indexOf(a.type)-TK.indexOf(b.type)||a.num-b.num)}
@@ -421,7 +430,11 @@ function googleHelp(m){
   if(/API key not valid|invalid/i.test(m))return 'Google says the API key is not valid. Copy it again from Google Cloud → Credentials.';
   return m;
 }
-function layersFor(p,basemap){
+function layersFor(p,basemap,wb){
+  if(wb&&wb.rel&&basemap!=='street'){
+    const a=wbLayer(wb);
+    return{layers:basemap==='hybrid'?[a,...FREE.labels]:[a]};
+  }
   if(p.provider==='google'){
     const kind=basemap==='street'?'roadmap':basemap==='aerial'?'satellite':'hybrid';
     const t=gTok(kind);if(!t.token)return{layers:[],err:t.err,pending:t.pending};
@@ -432,8 +445,97 @@ function layersFor(p,basemap){
   const a=FREE.aerial[settings.freeAerial]||FREE.aerial.esri;
   return{layers:basemap==='hybrid'?[a,...FREE.labels]:[a]};
 }
+/* ---------- older aerial photos: Esri World Imagery Wayback ---------- */
+const WB_CFG='https://s3-us-west-2.amazonaws.com/config.maptiles.arcgis.com/waybackconfig.json';
+const WB_BASE='https://wayback.maptiles.arcgis.com/arcgis/rest/services/World_Imagery';
+const MON=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+const fmtDay=ms=>{const d=new Date(ms);return MON[d.getUTCMonth()]+' '+d.getUTCDate()+', '+d.getUTCFullYear()};
+const fmtMon=ms=>{const d=new Date(ms);return MON[d.getUTCMonth()]+' '+d.getUTCFullYear()};
+function wbLayer(wb){
+  return{max:19,wb:true,attr:'Esri World Imagery Wayback'+(wb.taken?' · photo '+fmtDay(wb.taken):' · archive '+wb.release),
+    url:(z,x,y)=>`${WB_BASE}/WMTS/1.0.0/default028mm/MapServer/tile/${wb.rel}/${z}/${y}/${x}`};
+}
+let wbReleases=null;
+async function wbLoadReleases(){
+  if(wbReleases)return wbReleases;
+  const r=await fetch(WB_CFG);if(!r.ok)throw new Error('The Esri photo archive did not answer ('+r.status+').');
+  const j=await r.json();
+  wbReleases=Object.entries(j).map(([k,v])=>({rel:+k,release:((v.itemTitle||'').match(/\d{4}-\d{2}-\d{2}/)||[''])[0],meta:v.metadataLayerUrl}))
+    .filter(x=>x.release).sort((a,b)=>b.release.localeCompare(a.release));
+  return wbReleases;
+}
+// Walk the archive from newest to oldest, asking which version the photo at this spot really comes from,
+// so only versions where the photo changed are listed (about one request per distinct photo).
+async function wbVersionsAt(lat,lng,z,onFound,alive){
+  const rels=await wbLoadReleases(),idx=new Map(rels.map((x,i)=>[x.rel,i]));
+  const n=2**z,tx=Math.floor((lng+180)/360*n),ty=Math.floor(wy(lat,0)/TS*n);
+  const out=[];let i=0;
+  while(i<rels.length&&out.length<80&&alive()){
+    const r=await fetch(`${WB_BASE}/MapServer/tilemap/${rels[i].rel}/${z}/${ty}/${tx}`);
+    if(!r.ok)throw new Error('The Esri photo archive did not answer ('+r.status+').');
+    const j=await r.json();
+    if(!j.data||j.data[0]!==1)break;
+    const sel=(j.select&&j.select[0])||rels[i].rel,at=idx.get(sel);
+    if(at==null)break;
+    out.push(rels[at]);onFound(rels[at]);i=at+1;
+  }
+  return out;
+}
+// When the photo at this spot was actually taken (the archive date is only when Esri published it)
+async function wbTakenAt(v,lat,lng,z){
+  if(!v.meta)return null;
+  const q=new URLSearchParams({geometry:lng+','+lat,geometryType:'esriGeometryPoint',inSR:'4326',spatialRel:'esriSpatialRelIntersects',
+    outFields:'SRC_DATE2,SRC_RES,SRC_DESC,NICE_DESC',returnGeometry:'false',f:'json'});
+  const r=await fetch(`${v.meta}/${clamp(23-z,0,13)}/query?${q}`);if(!r.ok)return null;
+  const a=((await r.json()).features||[])[0];if(!a)return null;const t=a.attributes;
+  let src=t.SRC_DESC||t.NICE_DESC||'';if(/^[A-Z]{2}\d{2}$/.test(src))src='Satellite photo ('+src+')';
+  return{taken:t.SRC_DATE2||null,res:t.SRC_RES||null,src};
+}
+function waybackDlg(){
+  ensureView();
+  const m=curMap(),v=state.view,G=geom(),z=clamp(Math.round(Math.log2(G.k)),12,18),lat=v.lat,lng=v.lng;
+  const p=cur(),mid=m.id;let open=true;
+  const status=h('p',{class:'note'},'Looking up the aerial photos the archive has for this spot…');
+  const list=h('div',{class:'wblist',role:'listbox','aria-label':'Aerial photo dates'});
+  const pick=wb=>{open=false;closeModal();commit(pp=>{const mm=pp.maps.find(x=>x.id===mid);if(mm){mm.wayback=wb;if(mm.basemap==='street')mm.basemap='aerial'}});
+    toast(wb?'Showing the aerial photo from '+(wb.taken?fmtDay(wb.taken):'the '+wb.release+' archive')+'.':'Showing the current aerial photos.')};
+  const row=(main,sub,on,fn)=>h('button',{class:'wbrow'+(on?' on':''),role:'option','aria-selected':on?'true':'false',onclick:fn},h('b',{},main),sub?h('span',{},sub):null);
+  list.append(row('Current photos',p.provider==='google'?'Google satellite (this project’s normal aerial map)':'The newest aerial imagery',!m.wayback,()=>pick(null)));
+  const seen=new Set();let count=0;
+  const body=h('div',{},
+    h('p',{},'Older aerial photos come from Esri’s World Imagery archive (Wayback). Esri has kept it since 2014, and some photos in it are older than that. The dates are for the photo at the ',h('b',{},'centre of the map'),'; edges of a large map can come from other dates.'),
+    status,list);
+  openModal('Aerial photo date',body,[{label:'Close',on:()=>{open=false;closeModal()}}]);
+  const alive=()=>open&&$('#modal').contains(list);
+  const pending=[];
+  wbVersionsAt(lat,lng,z,ver=>{
+    const holder=h('div',{});list.append(holder);count++;
+    const draw=info=>{
+      const key=info&&info.taken?info.taken+'|'+info.src:'r'+ver.rel;
+      if(seen.has(key)){holder.remove();count--;return}
+      seen.add(key);
+      const wb={rel:ver.rel,release:ver.release,taken:info&&info.taken||null};
+      const main=info&&info.taken?'Photo taken '+fmtDay(info.taken):'Archive of '+ver.release;
+      const sub=[info&&info.src,info&&info.res?(info.res<1?Math.round(info.res*100)+' cm':info.res.toFixed(1)+' m')+' detail':'',info&&info.taken?'archive '+ver.release:'photo date unknown'].filter(Boolean).join(' · ');
+      holder.dataset.taken=String(info&&info.taken||0);holder.dataset.rel=String(ver.rel);
+      holder.replaceChildren(row(main,sub,m.wayback&&m.wayback.rel===ver.rel,()=>pick(wb)));
+    };
+    holder.append(row('Archive of '+ver.release,'checking the photo date…',false,()=>pick({rel:ver.rel,release:ver.release,taken:null})));
+    // capture dates load in order, so a duplicate is always the older listing
+    const prev=pending[pending.length-1]||Promise.resolve();
+    const mine=wbTakenAt(ver,lat,lng,z).catch(()=>null);
+    pending.push(Promise.all([mine,prev]).then(([info])=>{if(alive())draw(info)}));
+  },alive).then(async()=>{
+    await Promise.all(pending);
+    if(!alive())return;
+    // list by when the photo was taken, newest first (Esri sometimes republishes an older but sharper photo)
+    const hs=[...list.querySelectorAll(':scope>div')];
+    hs.sort((a,b)=>(+b.dataset.taken-+a.dataset.taken)||(+b.dataset.rel-+a.dataset.rel)).forEach(x=>list.append(x));
+    status.textContent=count?count+' different aerial photo'+(count>1?'s':'')+' found for this spot, newest first. Choose one to use it on this map.':'The archive has no older photos for this spot.';
+  }).catch(e=>{if(alive())status.textContent='Could not reach the Esri photo archive. '+(e.message||'')+' Check your internet connection and try again.'});
+}
 function attrText(p,basemap,ls){
-  if(p.provider==='google')return'Google · Map data © Google';
+  if(p.provider==='google'&&!(ls[0]&&ls[0].wb))return'Google · Map data © Google';
   return ls.map(l=>l.attr).filter(Boolean).join(' · ');
 }
 /* v: {Z, cx, cy (world px at Z for center), w, h (device px), r (device px per logical px), tz} */
@@ -645,7 +747,7 @@ function draw(){
   ensureView();
   const m=curMap(),G=geom(),ctx=canvas.getContext('2d');
   ctx.setTransform(1,0,0,1,0,0);ctx.fillStyle='#e4e7e3';ctx.fillRect(0,0,canvas.width,canvas.height);
-  const Z=Math.log2(G.k),{layers,err,pending}=layersFor(p,m.basemap);
+  const Z=Math.log2(G.k),{layers,err,pending}=layersFor(p,m.basemap,m.wayback);
   const v={Z,cx:wx(state.view.lng,Z),cy:wy(state.view.lat,Z),w:canvas.width,h:canvas.height,r:dpr,tz:Math.round(Z+(dpr>1.4?.4:0))};
   for(const L of layers)drawLayer(ctx,L,v);
   const msg=$('#msg');
@@ -763,9 +865,9 @@ async function renderExport(p,m){
   const span=v0.span,k=W/span,Z=Math.log2(k);
   const sym=(e.dpi/96)*LSIZE[e.labelSize],tp=(e.dpi/96)*TSIZE[e.text];
   const cv=document.createElement('canvas');cv.width=W;cv.height=H;const ctx=cv.getContext('2d');
-  const {layers,err}=layersFor(p,m.basemap);
+  const {layers,err}=layersFor(p,m.basemap,m.wayback);
   if(err)throw new Error(err);
-  if(p.provider==='google'&&!layers.length)throw new Error('Google maps are still connecting. Try again in a moment.');
+  if(p.provider==='google'&&!m.wayback&&!layers.length)throw new Error('Google maps are still connecting. Try again in a moment.');
   const v={Z,cx:wx(v0.lng,Z),cy:wy(v0.lat,Z),w:W,h:H,r:1,tz:Math.round(Z-Math.log2(tp))};
   const waits=[];for(const L of layers)drawLayer(ctx,L,v,waits);
   await Promise.race([Promise.all(waits),sleep(25000)]);
@@ -775,7 +877,7 @@ async function renderExport(p,m){
   let items=pinItems(p,m,x=>({x:W/2+(wx(x.lng,0)-X0)*k,y:H/2+(wy(x.lat,0)-Y0)*k}));
   if(m.spread!==false)items=declutter(items,sym);
   let attr=attrText(p,m.basemap,layers);
-  if(p.provider==='google'){const g=await googleCopyright(layers[0].google,v0,span,W,H,Z).catch(()=>null);if(g)attr='Google · '+g}
+  if(layers[0]&&layers[0].google){const g=await googleCopyright(layers[0].google,v0,span,W,H,Z).catch(()=>null);if(g)attr='Google · '+g}
   const mPerPx=EARTH*Math.cos(v0.lat*Math.PI/180)/TS*span/W;
   const deco=drawDecor(ctx,W,H,sym,p,m,mPerPx,attr,true);
   const placed=layoutLabels(ctx,items,sym,{x:0,y:0,w:W,h:H},m.labels,deco);
@@ -950,6 +1052,7 @@ function renderSide(){
         h('div',{},h('div',{class:'addr'},x.address||'(no address)'),h('div',{class:'meta'},statusLine(p,x),on.has(x.id)?'':' · not on this map')),
         h('div',{class:'racts'},
           h('button',{title:on.has(x.id)?'Hide from this map':'Show on this map',onclick:ev=>{ev.stopPropagation();togglePropOnMap(x.id)}},on.has(x.id)?'Hide':'Show'),
+          hasLoc(x)?h('button',{title:'Open Google Street View here in a new tab',onclick:ev=>{ev.stopPropagation();openStreetView(x)}},'Street View'):null,
           h('button',{title:'Edit',onclick:ev=>{ev.stopPropagation();editProp(x.id)}},'Edit'),
           h('button',{title:'Delete',onclick:ev=>{ev.stopPropagation();delProp(x.id)}},'Delete'))
       ));
@@ -973,7 +1076,9 @@ function renderToolbar(){
       return h('button',{class:'chip'+(on?' on':''),'aria-pressed':on?'true':'false',title:(on?'Hide ':'Show ')+T.plural.toLowerCase()+' on this map',style:on?`border-color:${T.color}`:'',onclick:()=>toggleType(t)},
         h('span',{class:'sw',style:on?`background:${T.color};border-color:${T.color}`:''}),T.plural,tot?h('span',{class:'n'},on&&vis!==tot?vis+' of '+tot:String(tot)):null)}),
     h('button',{class:'btn ghost',onclick:showOnDlg,title:'Turn individual properties on or off'},'Choose pins…'));
-  tb.append(chips,h('div',{class:'tbbreak'}),seg,
+  const wbBtn=m.basemap==='street'?null:h('button',{class:'btn'+(m.wayback?' on':''),onclick:waybackDlg,'aria-pressed':m.wayback?'true':'false',title:'Use an older aerial photo from the Esri archive'},
+    m.wayback?'Photo: '+(m.wayback.taken?fmtMon(m.wayback.taken):m.wayback.release)+' ▾':'Photo date…');
+  tb.append(chips,h('div',{class:'tbbreak'}),seg,...(wbBtn?[wbBtn]:[]),
     h('select',{title:'Pin labels',onchange:ev=>commit(()=>{curMap().labels=ev.target.value})},[['auto','Labels: auto-fit'],['full','Labels: full'],['short','Labels: short'],['none','Pins only']].map(([v,l])=>h('option',{value:v,selected:m.labels===v},l))),
     h('button',{class:'btn',onclick:()=>{refit();toast('Fitted to the pins on this map.')}},'Fit pins'),
     h('button',{class:'btn'+(m.spread!==false?' on':''),title:'Spread overlapping pins apart, with a leader line to each exact location','aria-pressed':m.spread!==false?'true':'false',onclick:()=>commit(()=>{const mm=curMap();mm.spread=mm.spread===false})},'Spread overlapping'),
@@ -1052,6 +1157,7 @@ function editProp(id){
     fld('Full address',addr),
     h('div',{class:'row2'},fld('Latitude',lat),fld('Longitude',lng)),
     h('p',{class:'note'},'Leave latitude and longitude empty to locate the address automatically. Filling them in places the pin exactly.'),
+    x&&hasLoc(x)?h('p',{style:'margin:8px 0 0'},h('a',{href:streetViewUrl(x),target:'_blank',rel:'noopener',class:'linkb'},'Open Street View at this pin ↗'),h('span',{class:'note'},' Google Maps opens in a new tab. Use “See more dates” there for older Street View photos.')):null,
     h('h4',{style:'margin:16px 0 4px'},'Details shown on hover'),fbox,
     h('div',{class:'fieldrow'},nf,h('div',{style:'display:flex;gap:6px'},nv,h('button',{class:'btn',onclick:()=>{const n=nf.value.trim();if(!n)return;if(vals[n]){vals[n].value=nv.value;}else addRow(n,nv.value);nf.value='';nv.value='';nf.focus()}},'Add')))
   );

@@ -41,6 +41,15 @@ sales, land sales, rent comps) on a map and exports the map as a PNG sized for a
 - **Geocoding:** `runGeocoder` works through properties with `status:'pending'` one at a time.
   The free route tries the US Census geocoder (JSONP) and then Nominatim (throttled to one request
   per second). The Google route uses the Maps JS Geocoder.
+- **Older aerial photos (Esri Wayback):** a map's optional `wayback` field (`{rel, release, taken}`,
+  null or missing = current photos) swaps the aerial layer for Esri's archive, even in Google
+  projects (see `layersFor`, `wbLayer`). `waybackDlg` (the "Photo date…" toolbar button, aerial and
+  hybrid maps only) lists versions that changed at the map centre by walking the archive's
+  `tilemap` endpoint newest to oldest (`wbVersionsAt`), then looks up each photo's capture date from
+  its metadata layer (`wbTakenAt`). The release list comes from `waybackconfig.json` on S3. All of
+  these hosts send CORS headers, so exports still work.
+- **Street View:** `streetViewUrl` / `openStreetView` open Google Maps Street View at a pin in a new
+  tab (a plain link, no API key or cost). It's on each property row and in the edit dialog.
 - **Import:** `parseCSV`, `rowsToObjects`, `guessCol`, `typeFromText`, `importDlg`, and
   `downloadTemplate` for the CSV template.
 - **UI:** `renderAll` → `renderTop` / `renderSide` / `renderTabs` / `renderToolbar`. Dialogs go
