@@ -99,6 +99,8 @@ button{cursor:pointer;-webkit-tap-highlight-color:transparent}
 .tab .cnt{font-size:12px;font-weight:600;color:var(--muted)}
 .tab.add{color:var(--accent)}
 .toolbar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:10px;border-bottom:1px solid var(--line);flex:none}
+.toolbar .chips{flex:1 1 380px}
+.tbexp{display:flex;gap:8px;margin-left:auto;flex:none;align-self:flex-start}
 .toolbar label{font-size:13px;color:var(--muted);display:flex;align-items:center;gap:6px}
 select{min-height:36px;border:1px solid var(--line);border-radius:8px;background:var(--bg);padding:4px 8px;font-size:14px}
 .mapwrap{position:relative;flex:1;background:#dfe3e0;overflow:hidden;touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
@@ -1078,14 +1080,15 @@ function renderToolbar(){
     h('button',{class:'btn ghost',onclick:showOnDlg,title:'Turn individual properties on or off'},'Choose pins…'));
   const wbBtn=m.basemap==='street'?null:h('button',{class:'btn'+(m.wayback?' on':''),onclick:waybackDlg,'aria-pressed':m.wayback?'true':'false',title:'Use an older aerial photo from the Esri archive'},
     m.wayback?'Photo: '+(m.wayback.taken?fmtMon(m.wayback.taken):m.wayback.release)+' ▾':'Photo date…');
-  tb.append(chips,h('div',{class:'tbbreak'}),seg,...(wbBtn?[wbBtn]:[]),
+  // Row 1: what's on the map, plus image size and export at the right. Row 2: how the map looks.
+  const exp=h('div',{class:'tbexp'},
+    h('button',{class:'btn',onclick:exportDlg,title:'Image size, export options and Export all maps'},exportCap(m.exp)),
+    h('button',{class:'btn pri',onclick:()=>exportOne(curMap())},'Export PNG'));
+  tb.append(chips,exp,h('div',{class:'tbbreak'}),seg,...(wbBtn?[wbBtn]:[]),
     h('select',{title:'Pin labels',onchange:ev=>commit(()=>{curMap().labels=ev.target.value})},[['auto','Labels: auto-fit'],['full','Labels: full'],['short','Labels: short'],['none','Pins only']].map(([v,l])=>h('option',{value:v,selected:m.labels===v},l))),
     h('button',{class:'btn',onclick:()=>{refit();toast('Fitted to the pins on this map.')}},'Fit pins'),
     h('button',{class:'btn'+(m.spread!==false?' on':''),title:'Spread overlapping pins apart, with a leader line to each exact location','aria-pressed':m.spread!==false?'true':'false',onclick:()=>commit(()=>{const mm=curMap();mm.spread=mm.spread===false})},'Spread overlapping'),
-    h('button',{class:'btn'+(state.adjust?' on':''),onclick:()=>{state.adjust=!state.adjust;state.placing=null;renderToolbar();updateHint()}},state.adjust?'Done adjusting':'Adjust pins'),
-    h('span',{class:'sp'}),
-    h('button',{class:'btn',onclick:exportDlg,title:'Image size, export options and Export all maps'},exportCap(m.exp)),
-    h('button',{class:'btn pri',onclick:()=>exportOne(curMap())},'Export PNG')
+    h('button',{class:'btn'+(state.adjust?' on':''),onclick:()=>{state.adjust=!state.adjust;state.placing=null;renderToolbar();updateHint()}},state.adjust?'Done adjusting':'Adjust pins')
   );
   updateHint();
 }
