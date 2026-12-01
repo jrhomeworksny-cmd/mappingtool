@@ -19,11 +19,14 @@ sales, land sales, rent comps) on a map and exports the map as a PNG sized for a
   opens the site. That's unavoidable for a browser key and safe only because the key is restricted
   in Google Cloud to this site's address and to the Map Tiles, Maps JavaScript and Geocoding APIs.
   Don't remove it or move it without asking. A key typed into Settings overrides it for that browser.
-- **Constants:** `TYPES` holds the property types and colours (subject red, improved blue, land
-  green, rent amber, other grey). `PRESETS` holds the export sizes and DPI. `TEMPLATES` holds the
+- **Constants:** `TYPES` holds the property types and their default colours (subject red, improved
+  blue, land green, rent amber, other grey). People can pick other colours from `PALETTE` (12) in
+  Settings; choices are global, stored in `settings.colors` (only types changed from the defaults),
+  and `applyColors()` writes them into `TYPES` (with `inkFor` choosing dark or white text). `PRESETS` holds the export sizes and DPI. `TEMPLATES` holds the
   default map tabs. `FREE` holds the free tile sources (Esri, OSM, CARTO, USGS).
 - **Data model:** `newProject` / `newMap`. A project has `props` (each with `type`, `num`,
-  `address`, `lat`/`lng`, `status`, `fields`), custom `fields` names, a `provider` ('google' or
+  `address`, optional `desc` for properties with no street address, `lat`/`lng`, `status`
+  (`pending`, `ok`, `failed`, or `unplaced` = no address yet to be placed on the map), `fields`), custom `fields` names, a `provider` ('google' or
   'free') and `maps` (tabs, each with its own types, exclusions, basemap, view and export
   settings `exp`).
 - **Storage:** `localStorage` keys `cm.projects`, `cm.settings` and `cm.last`, read and written
@@ -36,6 +39,11 @@ sales, land sales, rent comps) on a map and exports the map as a PNG sized for a
   `drawLayer`), Google tile sessions (`createSession`), pin labels that avoid overlapping
   (`layoutLabels`, `declutter`, `drawLeaders`), and the legend, north arrow and scale bar
   (`drawDecor`). The main loop is `draw()`.
+- **Pins:** `drawPin` draws a teardrop; the subject has a star, comps show their short code (I3, L2,
+  R1), and legend pins show the letter only. `zoomPinF` scales pins and their labels with the map's
+  width in miles (normal at about 4 miles, 0.6× wide, up to 1.2× close), identically on screen and in
+  exports; the legend, scale and north arrow use the unscaled size. Pins are moved with
+  "Adjust pins" and placed by tapping with `startPlacing` (both save lat/lng, precision `manual`).
 - **Export:** `renderExport`, `exportOne` and `exportAll`. `withDpi` writes the DPI into the PNG
   (it uses `crc32`). On iPhone/iPad, `deliverImages` uses the share sheet.
 - **Geocoding:** `runGeocoder` works through properties with `status:'pending'` one at a time.
@@ -50,8 +58,12 @@ sales, land sales, rent comps) on a map and exports the map as a PNG sized for a
   these hosts send CORS headers, so exports still work.
 - **Street View:** `streetViewUrl` / `openStreetView` open Google Maps Street View at a pin in a new
   tab (a plain link, no API key or cost). It's on each property row and in the edit dialog.
-- **Import:** `parseCSV`, `rowsToObjects`, `guessCol`, `typeFromText`, `importDlg`, and
-  `downloadTemplate` for the CSV template.
+- **Import / download:** `parseCSV`, `rowsToObjects`, `guessCol`, `typeFromText`, `importDlg`, and
+  `downloadTemplate`. "Download data" (`dataDlg`, `dataRows`, `downloadData`) saves the project's
+  properties as Excel or CSV in the template's columns (ID, Type, Full Address, Description, the
+  detail fields, Latitude, Longitude), so a download imports back in; a re-imported row with the same
+  address and coordinates keeps its location status. Keep the template, download and import in step.
+  File names go through `safeName`, which keeps them to plain characters.
 - **UI:** `renderAll` → `renderTop` / `renderSide` / `renderTabs` / `renderToolbar`. Dialogs go
   through `openModal`. Elements are built with the `h(tag, attrs, ...kids)` helper.
 - **Startup:** if nothing is saved, the app loads `sampleProject()` (Goshen, NY comps).

@@ -81,6 +81,16 @@ button{cursor:pointer;-webkit-tap-highlight-color:transparent}
 .racts{display:flex;flex-wrap:wrap;gap:2px;grid-column:2;margin:-2px 0 0 -6px}
 .racts button{border:0;background:none;border-radius:6px;padding:4px 6px;font-size:12.5px;color:var(--muted);font-weight:600}
 .racts button:hover{background:var(--line);color:var(--ink)}
+.addr.nodesc{font-style:italic}
+.warnc{color:var(--warn);font-weight:600}
+.colgrid{display:flex;flex-direction:column;gap:10px;margin:6px 0}
+.colrow{display:flex;flex-direction:column;gap:6px}
+.colname{display:flex;align-items:center;gap:8px;font-weight:600;font-size:14px}
+.colname .badge{min-width:26px;height:22px;font-size:12px}
+.swatches{display:flex;flex-wrap:wrap;gap:6px}
+.swatch{width:30px;height:30px;border-radius:50%;border:2px solid var(--bg);box-shadow:0 0 0 1px var(--line);padding:0}
+.swatch.on{box-shadow:0 0 0 2px var(--ink)}
+.swatch:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .wblist{display:flex;flex-direction:column;gap:4px;max-height:min(52vh,420px);overflow:auto;margin-top:6px}
 .wbrow{display:flex;flex-direction:column;align-items:flex-start;gap:1px;width:100%;text-align:left;border:1px solid var(--line);background:var(--bg);border-radius:8px;padding:8px 12px}
 .wbrow:hover{background:var(--hover)}
@@ -221,6 +231,7 @@ select{min-height:36px;border:1px solid var(--line);border-radius:8px;background
     <div class="sample" id="sampleNote" hidden>Sample project with fictional property data.</div>
     <div id="plist"></div>
     <div class="side-foot">
+      <button class="linkb" id="dataBtn">Download data</button>
       <button class="linkb" id="tplBtn">Download Excel template</button>
       <button class="linkb" id="fieldsBtn">Popup fields</button>
       <button class="linkb" id="regeoBtn">Re-locate addresses</button>
@@ -266,6 +277,12 @@ const TYPES={
   other:{name:'Other',plural:'Other',short:'O',color:'#3a3f47',ink:'#ffffff'}
 };
 const TK=Object.keys(TYPES);
+// Colours people can pick for each property type (Settings → Pin colours). Chosen to print clearly.
+const PALETTE=[['Red','#e6261f'],['Orange','#f26b1d'],['Amber','#ffb400'],['Lime','#7cb518'],['Green','#00a05a'],['Teal','#0f9b9b'],
+  ['Sky','#2aa7e0'],['Blue','#0a5cff'],['Navy','#1f2f6e'],['Purple','#7b3fe4'],['Magenta','#d6246e'],['Charcoal','#3a3f47']];
+const DEFAULT_COLORS=Object.fromEntries(TK.map(t=>[t,TYPES[t].color]));
+// dark text on light colours (amber, lime, sky), white text on the rest
+function inkFor(hex){const n=parseInt(hex.slice(1),16),r=n>>16&255,g=n>>8&255,b=n&255;return(0.299*r+0.587*g+0.114*b)/255>0.6?'#14161a':'#ffffff'}
 const MI=1609.344, EARTH=40075016.686, TS=256;
 const PRESETS=[
   {id:'word-full',name:'Word – full width (6.5 × 4.5 in)',unit:'in',w:6.5,h:4.5,dpi:300},
@@ -324,7 +341,8 @@ function h(tag,attrs,...kids){
 }
 let toastT=0;
 function toast(t,ms=3200){const el=$('#toast');el.textContent=t;el.style.display='block';clearTimeout(toastT);toastT=setTimeout(()=>el.style.display='none',ms)}
-const safeName=s=>String(s||'map').replace(/[\\/:*?"<>|]+/g,'-').trim().slice(0,120)||'map';
+// file names: plain characters only (long dashes and accents can make browsers drop the name and save as "download")
+const safeName=s=>String(s||'map').replace(/[\u2010-\u2015]/g,'-').normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^\x20-\x7e]/g,'').replace(/[\\/:*?"<>|]+/g,'-').replace(/\s+/g,' ').trim().slice(0,120)||'map';
 function download(blob,name){const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;document.body.append(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},60000)}
 // iPhone/iPad: offer the share sheet (Save Image, AirDrop, Mail…) for exported images; falls back to a normal download
 function deliverImages(files){
@@ -344,7 +362,9 @@ const LS={
   set(k,v){try{localStorage.setItem(k,JSON.stringify(v));return true}catch(e){return false}}
 };
 let projects=LS.get('cm.projects',null);
-let settings=Object.assign({googleKey:'',freeStreet:'esri',freeAerial:'esri',gs:{}},LS.get('cm.settings',{}));
+let settings=Object.assign({googleKey:'',freeStreet:'esri',freeAerial:'esri',gs:{},colors:{}},LS.get('cm.settings',{}));
+function applyColors(){for(const t of TK){const c=settings.colors&&/^#[0-9a-f]{6}$/i.test(settings.colors[t]||'')?settings.colors[t]:DEFAULT_COLORS[t];TYPES[t].color=c;TYPES[t].ink=inkFor(c)}}
+applyColors();
 const state={pid:null,mid:null,adjust:false,placing:null,hist:{undo:[],redo:[]},view:null,drag:null};
 let saveT=0,warnedSave=false;
 const gKey=()=>settings.googleKey||(HAS_BUILTIN?BUILTIN_GOOGLE_KEY.trim():'');
@@ -371,6 +391,8 @@ function fullLabel(p,x,m){
 }
 function nextNum(p,type,skip){const used=new Set(p.props.filter(x=>x.type===type&&x!==skip).map(x=>x.num));let n=1;while(used.has(n))n++;return n}
 const hasLoc=x=>Number.isFinite(x.lat)&&Number.isFinite(x.lng);
+// what to show where the address goes: the address, else the description typed for a property with no street address
+const placeText=x=>x.address||x.desc||'(no address)';
 // Opens Google Maps Street View at the pin in a new tab (Google Maps offers "See more dates" there). Uses no API key.
 const streetViewUrl=x=>'https://www.google.com/maps/@?api=1&map_action=pano&viewpoint='+(+x.lat).toFixed(6)+','+(+x.lng).toFixed(6);
 function openStreetView(x){if(!hasLoc(x)){toast('Locate this property first, then open Street View.');return}window.open(streetViewUrl(x),'_blank','noopener')}
@@ -573,20 +595,24 @@ function drawLayer(ctx,L,v,collect){
 
 /* ---------- pins & labels ---------- */
 function rr(ctx,x,y,w,h,r){ctx.beginPath();ctx.moveTo(x+r,y);ctx.arcTo(x+w,y,x+w,y+h,r);ctx.arcTo(x+w,y+h,x,y+h,r);ctx.arcTo(x,y+h,x,y,r);ctx.arcTo(x,y,x+w,y,r);ctx.closePath()}
-function pinGeom(type,s){return type==='subject'?{R:10.5*s,L:26*s}:{R:8*s,L:21*s}}
-function drawPin(ctx,x,y,type,s,ghost){
+function pinGeom(type,s){return{R:11*s,L:27*s}}
+// Teardrop pin. The subject has a star; comps show their short code (I3, L2, R1). The legend shows the letter only.
+function drawPin(ctx,x,y,type,s,ghost,prop){
   const T=TYPES[type],{R,L}=pinGeom(type,s),cy=y-L,th=Math.acos(R/L);
   ctx.save();if(ghost)ctx.globalAlpha=.55;
   ctx.shadowColor='rgba(0,0,0,.35)';ctx.shadowBlur=4*s;ctx.shadowOffsetY=1.5*s;
   ctx.beginPath();ctx.moveTo(x,y);ctx.arc(x,cy,R,Math.PI/2+th,Math.PI/2-th+2*Math.PI);ctx.closePath();
   ctx.fillStyle=T.color;ctx.fill();ctx.shadowColor='transparent';
   ctx.lineWidth=2*s;ctx.strokeStyle='#fff';ctx.stroke();
-  ctx.fillStyle='#fff';
+  ctx.fillStyle=T.ink;
   if(type==='subject'){
-    ctx.beginPath();const ro=5.6*s,ri=2.4*s;
+    ctx.beginPath();const ro=6*s,ri=2.6*s;
     for(let i=0;i<10;i++){const a=-Math.PI/2+i*Math.PI/5,rad=i%2?ri:ro;ctx.lineTo(x+Math.cos(a)*rad,cy+Math.sin(a)*rad)}
     ctx.closePath();ctx.fill();
-  }else{ctx.beginPath();ctx.arc(x,cy,3*s,0,Math.PI*2);ctx.fill()}
+  }else{
+    const t=T.short+(prop?prop.num:''),fs=(t.length>2?8.5:t.length>1?10:11.5)*s;
+    ctx.font=`800 ${fs}px Figtree, Arial, sans-serif`;ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText(t,x,cy+fs*.04);
+  }
   ctx.restore();
 }
 const LFONT=s=>`700 ${11.5*s}px Figtree, Arial, sans-serif`;
@@ -669,7 +695,7 @@ function drawLeaders(ctx,items,s){
 function drawPins(ctx,items,s,ghostId){
   drawLeaders(ctx,items,s);
   const order=items.slice().sort((a,b)=>(a.type==='subject')-(b.type==='subject')||a.y-b.y);
-  for(const it of order)drawPin(ctx,it.x,it.y,it.type,s,it.prop.id===ghostId);
+  for(const it of order)drawPin(ctx,it.x,it.y,it.type,s,it.prop.id===ghostId,it.prop);
 }
 
 /* ---------- decorations (export) ---------- */
@@ -750,6 +776,9 @@ function geom(){
     toXY:x=>({x:cw/2+(wx(x.lng,0)-X0)*k,y:ch/2+(wy(x.lat,0)-Y0)*k}),
     toLL:(sx,sy)=>({lng:lngOf(X0+(sx-cw/2)/k,0),lat:latOf(Y0+(sy-ch/2)/k,0)})};
 }
+// Pins (and their labels) shrink on wide-area maps and grow a little on close-ups, so they never
+// overpower the map. Same rule on screen and in exports. About 4 miles across = normal size.
+function zoomPinF(span,lat){const mi=span*EARTH*Math.cos(lat*Math.PI/180)/TS/MI;return clamp((4/Math.max(mi,.01))**0.24,.6,1.2)}
 function screenSym(m,fr){const e=m.exp,px=exportPx(e);return clamp(LSIZE[e.labelSize]*(e.dpi/96)*(fr.w/px.w),.45,3.5)}
 function draw(){
   raf=0;const p=cur();if(!p)return;
@@ -770,15 +799,15 @@ function draw(){
   ctx.fillStyle='rgba(20,24,29,.32)';ctx.beginPath();ctx.rect(0,0,cw,ch);ctx.rect(F.x,F.y,F.w,F.h);ctx.fill('evenodd');
   ctx.strokeStyle='#fff';ctx.lineWidth=1.5;ctx.setLineDash([7,5]);ctx.strokeRect(F.x+.5,F.y+.5,F.w-1,F.h-1);ctx.setLineDash([]);
   // pins
-  const s=screenSym(m,F);
+  const ds=screenSym(m,F),s=ds*zoomPinF(state.view.span,state.view.lat);
   let items=pinItems(p,m,G.toXY);
   if(state.drag&&state.drag.pin){const d=state.drag;items=items.map(it=>it.prop.id===d.pin?{...it,x:d.x,y:d.y}:it)}
   if(m.spread!==false)items=declutter(items,s,state.drag&&state.drag.pin);
   const mpp=EARTH*Math.cos(state.view.lat*Math.PI/180)/TS*state.view.span/F.w;
-  ctx.save();ctx.translate(F.x,F.y);const deco=drawDecor(ctx,F.w,F.h,s,p,m,mpp,'',true).map(r=>({...r,x:r.x+F.x,y:r.y+F.y}));ctx.restore();
+  ctx.save();ctx.translate(F.x,F.y);const deco=drawDecor(ctx,F.w,F.h,ds,p,m,mpp,'',true).map(r=>({...r,x:r.x+F.x,y:r.y+F.y}));ctx.restore();
   const placed=layoutLabels(ctx,items,s,{x:F.x,y:F.y,w:F.w,h:F.h},m.labels,deco);
   drawPins(ctx,items,s);drawLabels(ctx,placed,s);
-  ctx.save();ctx.translate(F.x,F.y);ctx.beginPath();ctx.rect(0,0,F.w,F.h);ctx.clip();drawDecor(ctx,F.w,F.h,s,p,m,mpp,'');ctx.restore();
+  ctx.save();ctx.translate(F.x,F.y);ctx.beginPath();ctx.rect(0,0,F.w,F.h);ctx.clip();drawDecor(ctx,F.w,F.h,ds,p,m,mpp,'');ctx.restore();
   ctx.restore();
   hits=items.map(it=>{const {R,L}=pinGeom(it.type,s);return{id:it.prop.id,x:it.x,y:it.y-L,r:Math.max(R+3,TOUCH?18:10),it}});
   for(const pl of placed){const hI=hits.find(q=>q.id===pl.it.prop.id);if(hI)hI.rect=pl.rect}
@@ -855,7 +884,7 @@ function showTip(id,sx,sy){
   const dist=ref&&x.type!=='subject'&&hasLoc(x)?miles(ref,x).toFixed(2)+' mi from '+idLabel(p,ref):'';
   tip.replaceChildren(...[
     h('div',{class:'th'},h('span',{class:'badge',style:`background:${T.color};color:${T.ink}`},shortLabel(p,x)),idLabel(p,x)),
-    h('div',{class:'ta'},x.address||'(no address)'),
+    h('div',{class:'ta'},placeText(x)),x.address&&x.desc?h('div',{class:'td'},x.desc):null,
     rows.length?h('table',{},rows.map(f=>h('tr',{},h('td',{},f),h('td',{},String(x.fields[f]))))):null,
     dist?h('div',{class:'td'},dist):null,
     x.precision==='approx'?h('div',{class:'td',style:'color:#9a5b00;font-weight:600'},'Approximate location — check the pin'):null
@@ -887,13 +916,14 @@ async function renderExport(p,m){
   for(const L of layers)drawLayer(ctx,L,v);
   const X0=wx(v0.lng,0),Y0=wy(v0.lat,0);
   let items=pinItems(p,m,x=>({x:W/2+(wx(x.lng,0)-X0)*k,y:H/2+(wy(x.lat,0)-Y0)*k}));
-  if(m.spread!==false)items=declutter(items,sym);
+  const ps=sym*zoomPinF(span,v0.lat);
+  if(m.spread!==false)items=declutter(items,ps);
   let attr=attrText(p,m.basemap,layers);
   if(layers[0]&&layers[0].google){const g=await googleCopyright(layers[0].google,v0,span,W,H,Z).catch(()=>null);if(g)attr='Google · '+g}
   const mPerPx=EARTH*Math.cos(v0.lat*Math.PI/180)/TS*span/W;
   const deco=drawDecor(ctx,W,H,sym,p,m,mPerPx,attr,true);
-  const placed=layoutLabels(ctx,items,sym,{x:0,y:0,w:W,h:H},m.labels,deco);
-  drawPins(ctx,items,sym);drawLabels(ctx,placed,sym);
+  const placed=layoutLabels(ctx,items,ps,{x:0,y:0,w:W,h:H},m.labels,deco);
+  drawPins(ctx,items,ps);drawLabels(ctx,placed,ps);
   drawDecor(ctx,W,H,sym,p,m,mPerPx,attr);
   let blob;
   try{blob=await new Promise((res,rej)=>cv.toBlob(b=>b?res(b):rej(new Error('empty')),'image/png'))}
@@ -1038,6 +1068,7 @@ function renderTop(){
 }
 function statusLine(p,x){
   if(x.status==='pending')return h('span',{},'Locating…');
+  if(x.status==='unplaced')return h('span',{},h('span',{class:'warnc'},'Not on the map yet'),' · ',h('button',{class:'linkb',onclick:ev=>{ev.stopPropagation();startPlacing(x.id)}},'Place on map'));
   if(x.status==='failed')return h('span',{},h('span',{class:'bad',title:x.error||''},/reach/.test(x.error||'')?'Lookup failed':'Not found'),' · ',h('button',{class:'linkb',onclick:ev=>{ev.stopPropagation();startPlacing(x.id)}},'Place on map'));
   const ref=refSubject(p);const d=ref&&x.type!=='subject'&&hasLoc(x)?' · '+miles(ref,x).toFixed(2)+' mi':'';
   const P={rooftop:['okc','Rooftop'],street:['okc','Street-level'],approx:['warn','Approximate — check pin'],manual:['okc','Placed by hand']}[x.precision]||['okc','Located'];
@@ -1061,7 +1092,7 @@ function renderSide(){
       box.append(h('div',{class:'prow'+(on.has(x.id)?'':' off'),tabindex:0,title:on.has(x.id)?'Show on map':'Not on this map',
         onclick:()=>focusProp(x.id),onkeydown:ev=>{if(ev.key==='Enter')focusProp(x.id)}},
         h('span',{class:'badge',style:`background:${T.color};color:${T.ink}`},shortLabel(p,x)),
-        h('div',{},h('div',{class:'addr'},x.address||'(no address)'),h('div',{class:'meta'},statusLine(p,x),on.has(x.id)?'':' · not on this map')),
+        h('div',{},h('div',{class:'addr'+(x.address?'':' nodesc')},placeText(x)),h('div',{class:'meta'},statusLine(p,x),on.has(x.id)?'':' · not on this map')),
         h('div',{class:'racts'},
           h('button',{title:on.has(x.id)?'Hide from this map':'Show on this map',onclick:ev=>{ev.stopPropagation();togglePropOnMap(x.id)}},on.has(x.id)?'Hide':'Show'),
           hasLoc(x)?h('button',{title:'Open Google Street View here in a new tab',onclick:ev=>{ev.stopPropagation();openStreetView(x)}},'Street View'):null,
@@ -1129,7 +1160,7 @@ function togglePropOnMap(id){
 function selectMap(id){state.mid=id;state.view=null;state.placing=null;hideTip();persist();renderAll()}
 function focusProp(id){
   const p=cur(),x=p.props.find(y=>y.id===id);if(!x)return;
-  if(!hasLoc(x)){if(x.status==='failed')startPlacing(id);else toast('Still locating this address.');return}
+  if(!hasLoc(x)){if(x.status==='failed'||x.status==='unplaced')startPlacing(id);else toast('Still locating this address.');return}
   const m=curMap();
   if(!propsOn(p,m).includes(x)){toast(idLabel(p,x)+' is not on this map. Use its Show button to add it.');}
   ensureView();state.view.lat=x.lat;state.view.lng=x.lng;saveView();requestDraw();
@@ -1159,6 +1190,7 @@ function editProp(id){
   const num=h('input',{type:'number',min:1,step:1,value:String(x?x.num:nextNum(p,'improved'))});
   type.onchange=()=>{if(isNew||type.value!==x.type)num.value=String(nextNum(p,type.value,x))};
   const addr=h('input',{type:'text',value:x?x.address:'',placeholder:'123 Main St, Goshen, NY 10924'});
+  const desc=h('input',{type:'text',value:x&&x.desc||'',placeholder:'e.g. Vacant land, east side of Route 17A'});
   const lat=h('input',{type:'number',step:'any',value:x&&hasLoc(x)?String(+x.lat.toFixed(6)):'',placeholder:'optional'});
   const lng=h('input',{type:'number',step:'any',value:x&&hasLoc(x)?String(+x.lng.toFixed(6)):'',placeholder:'optional'});
   const vals={};const fbox=h('div',{});
@@ -1168,35 +1200,42 @@ function editProp(id){
   const body=h('div',{},
     h('div',{class:'row2'},fld('Type',type),fld('Number',num)),
     fld('Full address',addr),
+    fld('Description (for a property with no street address)',desc),
     h('div',{class:'row2'},fld('Latitude',lat),fld('Longitude',lng)),
-    h('p',{class:'note'},'Leave latitude and longitude empty to locate the address automatically. Filling them in places the pin exactly.'),
+    h('p',{class:'note'},'Leave latitude and longitude empty to locate the address automatically. Filling them in places the pin exactly. No address? Type a description and use “Place on map” to tap the spot.'),
     x&&hasLoc(x)?h('p',{style:'margin:8px 0 0'},h('a',{href:streetViewUrl(x),target:'_blank',rel:'noopener',class:'linkb'},'Open Street View at this pin ↗'),h('span',{class:'note'},' Google Maps opens in a new tab. Use “See more dates” there for older Street View photos.')):null,
     h('h4',{style:'margin:16px 0 4px'},'Details shown on hover'),fbox,
     h('div',{class:'fieldrow'},nf,h('div',{style:'display:flex;gap:6px'},nv,h('button',{class:'btn',onclick:()=>{const n=nf.value.trim();if(!n)return;if(vals[n]){vals[n].value=nv.value;}else addRow(n,nv.value);nf.value='';nv.value='';nf.focus()}},'Add')))
   );
-  const save=()=>{
-    const a=addr.value.trim();if(!a&&!(lat.value&&lng.value)){toast('Enter an address or coordinates.');return}
+  const save=placeAfter=>{
+    const a=addr.value.trim(),dsc=desc.value.trim();
+    if(!a&&!dsc&&!(lat.value&&lng.value)){toast('Enter an address, a description or coordinates.');return}
+    let savedId=id;
     const t=type.value;let n=Math.max(1,Math.round(+num.value||1));
     const la=parseFloat(lat.value),lo=parseFloat(lng.value),hasLL=Number.isFinite(la)&&Number.isFinite(lo);
     if(nf.value.trim()){const k=nf.value.trim();if(!vals[k])addRow(k,nv.value)}
     commit(p=>{
-      let y=isNew?{id:uid(),fields:{}}:p.props.find(z=>z.id===id);if(!y)return;
+      let y=isNew?{id:uid(),fields:{}}:p.props.find(z=>z.id===id);if(!y)return;savedId=y.id;
       const clash=p.props.find(z=>z!==y&&z.type===t&&z.num===n);
       if(clash){
         if(!isNew&&y.type===t)clash.num=y.num;
         else{const used=new Set(p.props.filter(z=>z.type===t&&z!==clash).map(z=>z.num));used.add(n);let k=1;while(used.has(k))k++;clash.num=k}
       }
       const oldAddr=y.address,hadLoc=hasLoc(y),oldLat=y.lat,oldLng=y.lng;
-      y.type=t;y.num=n;y.address=a;
+      y.type=t;y.num=n;y.address=a;if(dsc)y.desc=dsc;else delete y.desc;
       for(const [k,inp] of Object.entries(vals)){y.fields[k]=inp.value;if(!p.fields.includes(k))p.fields.push(k)}
       const llChanged=hasLL&&(isNew||!hadLoc||Math.abs(la-oldLat)>1e-7||Math.abs(lo-oldLng)>1e-7);
       if(llChanged){y.lat=la;y.lng=lo;y.status='ok';y.precision='manual';y.source='Entered coordinates'}
-      else if(isNew||a!==oldAddr||(!hasLL&&hadLoc)){y.status='pending';delete y.lat;delete y.lng;delete y.precision}
+      else if(isNew||a!==oldAddr||(!hasLL&&hadLoc)){
+        delete y.lat;delete y.lng;delete y.precision;
+        y.status=a?'pending':'unplaced'; // no street address: wait to be placed on the map
+      }
       if(isNew)p.props.push(y);
     });
     closeModal();runGeocoder();
+    if(placeAfter&&savedId)startPlacing(savedId);
   };
-  openModal(isNew?'Add property':'Edit '+idLabel(p,x),body,[{label:'Cancel',on:closeModal},{label:isNew?'Add property':'Save',pri:true,on:save}]);
+  openModal(isNew?'Add property':'Edit '+idLabel(p,x),body,[{label:'Cancel',on:closeModal},{label:'Place on map',on:()=>save(true)},{label:isNew?'Add property':'Save',pri:true,on:()=>save(false)}]);
 }
 function delProp(id){
   const p=cur(),x=p.props.find(y=>y.id===id);if(!x)return;
@@ -1322,7 +1361,7 @@ function importDlg(data,label){
   const g={id:guessCol(H,['id','label','compid','comp','compno','compnumber','no','number']),type:guessCol(H,['type','comptype','category','compcategory']),
     full:guessCol(H,['fulladdress','address','propertyaddress','siteaddress','location','locationaddress']),street:guessCol(H,['street','streetaddress','address1','addressline1']),
     city:guessCol(H,['city','town','municipality']),st:guessCol(H,['state','st']),zip:guessCol(H,['zip','zipcode','postalcode','postal']),
-    lat:guessCol(H,['lat','latitude']),lng:guessCol(H,['lng','lon','long','longitude'])};
+    lat:guessCol(H,['lat','latitude']),lng:guessCol(H,['lng','lon','long','longitude']),desc:guessCol(H,['description','desc','locationdescription'])};
   if(g.full&&!g.street&&(g.city||g.zip)){const v=data.rows[0][g.full];if(v&&!/,/.test(v)){g.street=g.full;g.full=''}}
   const S={};for(const k of Object.keys(g))S[k]=sel(g[k]);
   const defType=h('select',{},TK.map(t=>h('option',{value:t,selected:t==='improved'},TYPES[t].name)));
@@ -1341,7 +1380,7 @@ function importDlg(data,label){
     h('p',{class:'note'},label+' · '+data.rows.length+' row'+(data.rows.length>1?'s':'')),
     h('div',{class:'row2'},fld('ID column',S.id),fld('Type column',S.type),fld('Type when not stated',defType)),
     h('div',{class:'row2'},fld('Full address',S.full),fld('Street',S.street),fld('City',S.city),fld('State',S.st),fld('ZIP',S.zip)),
-    h('div',{class:'row2'},fld('Latitude (optional)',S.lat),fld('Longitude (optional)',S.lng)),
+    h('div',{class:'row2'},fld('Latitude (optional)',S.lat),fld('Longitude (optional)',S.lng),fld('Description (optional)',S.desc)),
     h('div',{class:'f'},h('span',{},'Columns to show on hover'),fbox),
     h('label',{class:'chk'},upd,'Update existing properties that have the same ID'),
     h('div',{class:'f'},h('span',{},'Preview'),prev));
@@ -1352,30 +1391,65 @@ function importDlg(data,label){
       for(const c of fcols)if(!p.fields.includes(c))p.fields.push(c);
       for(const r of data.rows){
         const address=addrOf(r);const la=S.lat.value?parseFloat(r[S.lat.value]):NaN,lo=S.lng.value?parseFloat(r[S.lng.value]):NaN,hasLL=Number.isFinite(la)&&Number.isFinite(lo);
-        if(!address&&!hasLL){skipped++;continue}
+        const dsc=S.desc.value?String(r[S.desc.value]||'').trim():'';
+        if(!address&&!hasLL&&!dsc){skipped++;continue}
         const t=typeOf(r);let n=numOf(r);if(!n&&t==='subject'&&!p.props.some(z=>z.type==='subject'&&z.num!==1))n=1;
         let y=n&&upd.checked?p.props.find(z=>z.type===t&&z.num===n):null;
         if(y)updated++;else{if(!n||p.props.some(z=>z.type===t&&z.num===n))n=nextNum(p,t);y={id:uid(),type:t,num:n,fields:{}};p.props.push(y);added++}
-        if(y.address!==address||hasLL){y.address=address;if(hasLL){y.lat=la;y.lng=lo;y.status='ok';y.precision='manual';y.source='From spreadsheet'}else{y.status='pending';delete y.lat;delete y.lng}}
+        if(S.desc.value){if(dsc)y.desc=dsc;else delete y.desc}
+        // a re-imported row with the same address and coordinates keeps how it was located (e.g. Rooftop)
+        const same=hasLoc(y)&&y.address===address&&hasLL&&Math.abs(y.lat-la)<1e-6&&Math.abs(y.lng-lo)<1e-6;
+        if(!same&&(y.address!==address||hasLL||!y.status)){y.address=address;if(hasLL){y.lat=la;y.lng=lo;y.status='ok';y.precision='manual';y.source='From spreadsheet'}else{y.status=address?'pending':'unplaced';delete y.lat;delete y.lng}}
         for(const c of fcols)y.fields[c]=r[c];
       }
     });
     closeModal();state.fitPending=true;
-    toast(`Imported: ${added} added${updated?', '+updated+' updated':''}${skipped?', '+skipped+' skipped (no address)':''}.`,5000);
+    toast(`Imported: ${added} added${updated?', '+updated+' updated':''}${skipped?', '+skipped+' skipped (no address, description or coordinates)':''}.`,5000);
     if(!cur().props.some(x=>x.status==='pending')){state.fitPending=false;refit()}
     runGeocoder();
   }}],true);
 }
 function downloadTemplate(){
-  const aoa=[['ID','Type','Full Address','Sale Price','Sale Date','GBA (SF)','Site (Acres)','Year Built','Latitude','Longitude'],
-    ['Subject','Subject','123 Main St, Goshen, NY 10924','','','12,500','2.1','1987','',''],
-    ['Comp 1','Improved Sale','45 Elm St, Middletown, NY 10940','$1,850,000','3/14/2026','11,200','1.8','1992','',''],
-    ['Comp 1','Land Sale','Route 17M, Goshen, NY 10924','$410,000','1/9/2026','','5.2','','41.3920','-74.3510'],
-    ['Comp 1','Rent Comp','8 Park Pl, Chester, NY 10918','$18.50/SF NNN','','4,800','','','','']];
+  const aoa=[['ID','Type','Full Address','Description','Sale Price','Sale Date','GBA (SF)','Site (Acres)','Year Built','Latitude','Longitude'],
+    ['Subject','Subject','123 Main St, Goshen, NY 10924','','','','12,500','2.1','1987','',''],
+    ['Comp 1','Improved Sale','45 Elm St, Middletown, NY 10940','','$1,850,000','3/14/2026','11,200','1.8','1992','',''],
+    ['Comp 1','Land Sale','Route 17M, Goshen, NY 10924','','$410,000','1/9/2026','','5.2','','41.3920','-74.3510'],
+    ['Comp 2','Land Sale','','Vacant land, east side of Route 17A','$275,000','11/2/2025','','3.4','','41.3711','-74.3302'],
+    ['Comp 1','Rent Comp','8 Park Pl, Chester, NY 10918','','$18.50/SF NNN','','4,800','','','','']];
   if(window.XLSX){const ws=XLSX.utils.aoa_to_sheet(aoa);ws['!cols']=aoa[0].map((c,i)=>({wch:i===2?36:14}));const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,ws,'Properties');XLSX.writeFile(wb,'comp-map-template.xlsx')}
   else{const csv=aoa.map(r=>r.map(v=>/[",\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v).join(',')).join('\n');download(new Blob([csv],{type:'text/csv'}),'comp-map-template.csv')}
 }
 $('#tplBtn').onclick=downloadTemplate;
+// The project's properties, with every edit and hand-placed pin, in the import template's columns
+// (so a downloaded file can be imported back in). Detail fields follow the template's fixed columns.
+function dataRows(p){
+  const subj=p.props.filter(x=>x.type==='subject').length;
+  const head=['ID','Type','Full Address','Description',...p.fields,'Latitude','Longitude'];
+  const rows=sortedProps(p).map(x=>[x.type==='subject'?(subj>1?'Subject '+x.num:'Subject'):'Comp '+x.num,TYPES[x.type].name,x.address||'',x.desc||'',
+    ...p.fields.map(f=>x.fields&&x.fields[f]!=null?String(x.fields[f]):''),hasLoc(x)?+x.lat.toFixed(6):'',hasLoc(x)?+x.lng.toFixed(6):'']);
+  return[head,...rows];
+}
+function downloadData(fmt){
+  const p=cur(),aoa=dataRows(p),base=safeName(p.name)+' - data';
+  if(fmt==='xlsx'){
+    if(!window.XLSX){toast('The Excel writer did not load (it needs an internet connection). Choose CSV instead.',6000);return}
+    const ws=XLSX.utils.aoa_to_sheet(aoa);ws['!cols']=aoa[0].map((c,i)=>({wch:i===2||i===3?36:14}));
+    const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,ws,'Properties');XLSX.writeFile(wb,base+'.xlsx');
+  }else{
+    const cell=v=>{v=String(v);return/[",\n\r]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v};
+    download(new Blob(['\ufeff'+aoa.map(r=>r.map(cell).join(',')).join('\r\n')],{type:'text/csv'}),base+'.csv');
+  }
+  toast('Downloaded '+(aoa.length-1)+' properties.');
+}
+function dataDlg(){
+  const p=cur();if(!p.props.length){toast('No properties to download yet.');return}
+  const placed=p.props.filter(hasLoc).length;
+  openModal('Download data',h('div',{},
+    h('p',{},'Saves this project’s '+p.props.length+' properties, including your edits and any pins you moved or placed by hand, with their latitude and longitude.'),
+    h('p',{class:'note'},'The columns match the Excel template, so you can edit the file and import it back with “Import Excel”.'+(placed<p.props.length?' '+(p.props.length-placed)+' not yet on the map will have empty coordinates.':''))),
+    [{label:'Cancel',on:closeModal},{label:'CSV',on:()=>{closeModal();downloadData('csv')}},{label:'Excel',pri:true,on:()=>{closeModal();downloadData('xlsx')}}]);
+}
+$('#dataBtn').onclick=dataDlg;
 
 /* ---------- fields, re-geocode, settings, projects ---------- */
 $('#fieldsBtn').onclick=()=>{
@@ -1407,7 +1481,17 @@ function settingsDlg(note){
   const st=h('select',{},Object.entries(FREE.street).map(([k,v])=>h('option',{value:k,selected:settings.freeStreet===k},v.name)));
   const ae=h('select',{},Object.entries(FREE.aerial).map(([k,v])=>h('option',{value:k,selected:settings.freeAerial===k},v.name)));
   const res=h('p',{class:'note'});
-  const save=()=>{const nk=key.value.trim();if(nk!==settings.googleKey){settings.googleKey=nk;settings.gs={};for(const k in gState)delete gState[k];gmAuthFail=false}settings.freeStreet=st.value;settings.freeAerial=ae.value;saveSettings()};
+  const pick=Object.fromEntries(TK.map(t=>[t,TYPES[t].color]));
+  const clash=h('p',{class:'note',style:'color:var(--warn);font-weight:600'});
+  const colBox=h('div',{class:'colgrid'});
+  const drawCols=()=>{colBox.replaceChildren(...TK.map(t=>h('div',{class:'colrow'},
+    h('span',{class:'colname'},h('span',{class:'badge',style:`background:${pick[t]};color:${inkFor(pick[t])}`},TYPES[t].short),TYPES[t].plural),
+    h('div',{class:'swatches',role:'radiogroup','aria-label':TYPES[t].plural+' colour'},PALETTE.map(([n,c])=>h('button',{type:'button',class:'swatch'+(pick[t].toLowerCase()===c?' on':''),role:'radio','aria-checked':pick[t].toLowerCase()===c?'true':'false',title:n+(DEFAULT_COLORS[t]===c?' (default)':''),'aria-label':n,style:`background:${c}`,onclick:()=>{pick[t]=c;drawCols()}}))))));
+    const used={};for(const t of TK)(used[pick[t].toLowerCase()]=used[pick[t].toLowerCase()]||[]).push(TYPES[t].plural);
+    const dup=Object.values(used).find(a=>a.length>1);clash.textContent=dup?dup.join(' and ')+' share a colour, so they will look the same on the map.':''};
+  drawCols();
+  const save=()=>{const nk=key.value.trim();if(nk!==settings.googleKey){settings.googleKey=nk;settings.gs={};for(const k in gState)delete gState[k];gmAuthFail=false}settings.freeStreet=st.value;settings.freeAerial=ae.value;
+    settings.colors=Object.fromEntries(TK.filter(t=>pick[t]!==DEFAULT_COLORS[t]).map(t=>[t,pick[t]]));applyColors();saveSettings();renderAll()};
   openModal('Settings',h('div',{},
     note?h('p',{style:'font-weight:600'},note):null,
     h('h4',{style:'margin:6px 0'},'Google (accurate mode)'),
@@ -1416,7 +1500,11 @@ function settingsDlg(note){
     res,
     h('h4',{style:'margin:18px 0 6px'},'Free mode map sources'),
     h('div',{class:'row2'},fld('Street map',st),fld('Aerial imagery',ae)),
-    h('p',{class:'note'},'Free geocoding uses the U.S. Census geocoder, then OpenStreetMap as a fallback.')),
+    h('p',{class:'note'},'Free geocoding uses the U.S. Census geocoder, then OpenStreetMap as a fallback.'),
+    h('h4',{style:'margin:18px 0 6px'},'Pin colours'),
+    h('p',{class:'note'},'Used for pins, the legend and the property list in every project.'),
+    colBox,clash,
+    h('button',{type:'button',class:'linkb',onclick:()=>{for(const t of TK)pick[t]=DEFAULT_COLORS[t];drawCols()}},'Reset to the original colours')),
     [{label:'Test Google key',on:async()=>{save();for(const k in gState)delete gState[k];settings.gs={};res.style.color='';res.textContent='Testing…';try{await createSession('roadmap',gKey());res.textContent='Key works for Google map tiles.';res.style.color='var(--ok)';requestDraw()}catch(e){res.textContent='Problem: '+e.message;res.style.color='var(--bad)'}}},
      {label:'Save',pri:true,on:()=>{save();closeModal();requestDraw();toast('Settings saved.')}}]);
 }
@@ -1494,7 +1582,7 @@ if(!projects||!Object.keys(projects).length){const s=sampleProject();projects={[
  state.pid=pid;const p=cur();state.mid=p.maps.some(m=>m.id===last.mid)?last.mid:p.maps[0].id;}
 renderAll();runGeocoder();
 if(document.fonts&&document.fonts.load)document.fonts.load('700 12px Figtree').then(()=>requestDraw()).catch(()=>{});
-window.__cm={get projects(){return projects},state,renderExport,exportPx,layoutLabels,parseCSV,rowsToObjects,typeFromText,importDlg,withDpi};
+window.__cm={dataRows,downloadData,zoomPinF,applyColors,get settings(){return settings},get projects(){return projects},state,renderExport,exportPx,layoutLabels,parseCSV,rowsToObjects,typeFromText,importDlg,withDpi};
 }
 </script>
 </body>
