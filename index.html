@@ -210,6 +210,14 @@ select{min-height:36px;border:1px solid var(--line);border-radius:8px;background
  .ordrow button{width:40px;height:36px}
 }
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
+/* Map workspace fills the viewport, with map tabs, editing tools and exports still accessible. */
+body.map-fullscreen{overflow:hidden}
+body.map-fullscreen .top,body.map-fullscreen .side{display:none}
+body.map-fullscreen .app{display:block;height:100%;padding:0}
+body.map-fullscreen .stage{position:fixed;inset:0;z-index:10;height:100%;min-height:0;background:var(--bg);padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+body.map-fullscreen .mapwrap{flex:1 1 0;height:auto;min-height:0}
+.zoomctl #mapFullscreenBtn{font-size:22px;line-height:1;position:relative}
+.zoomctl #mapFullscreenBtn:focus-visible{outline:2px solid var(--accent);outline-offset:-3px}
 </style>
 </head>
 <body>
@@ -251,7 +259,7 @@ select{min-height:36px;border:1px solid var(--line);border-radius:8px;background
       <div id="tip"></div>
       <div id="hint"></div>
       <div id="msg"></div>
-      <div class="zoomctl"><button id="zin" title="Zoom in">+</button><button id="zout" title="Zoom out">−</button></div>
+      <div class="zoomctl"><button id="zin" title="Zoom in">+</button><button id="zout" title="Zoom out">−</button><button id="mapFullscreenBtn" title="Full screen map" aria-label="Full screen map" aria-pressed="false">⛶</button></div>
       <div class="framecap" id="framecap"></div>
       <div id="attr"></div>
     </div>
@@ -1161,6 +1169,45 @@ $('#zin').onclick=()=>zoomAt(canvas.clientWidth/2,canvas.clientHeight/2,1);
 $('#zout').onclick=()=>zoomAt(canvas.clientWidth/2,canvas.clientHeight/2,-1);
 new ResizeObserver(()=>requestDraw()).observe(wrap);
 
+let nativeMapFullscreen=false;
+function showMapFullscreen(enabled){
+  document.body.classList.toggle('map-fullscreen',enabled);
+  const btn=$('#mapFullscreenBtn'),label=enabled?'Exit full-screen map':'Full screen map';
+  btn.textContent=enabled?'×':'⛶';
+  btn.title=label;
+  btn.setAttribute('aria-label',label);
+  btn.setAttribute('aria-pressed',String(enabled));
+  // Dismiss a tooltip positioned in the previous viewport. Keep the map center and export span.
+  hideTip();
+  requestDraw();
+}
+function exitMapFullscreen(){
+  showMapFullscreen(false);
+  if(nativeMapFullscreen&&document.fullscreenElement===document.documentElement){
+    document.exitFullscreen().catch(()=>{});
+  }
+  nativeMapFullscreen=false;
+}
+async function toggleMapFullscreen(){
+  if(document.body.classList.contains('map-fullscreen')){exitMapFullscreen();return}
+  showMapFullscreen(true);
+  // The viewport layout also works in browsers that block native fullscreen, such as some iPhones and embedded views.
+  if(document.fullscreenEnabled&&!document.fullscreenElement&&document.documentElement.requestFullscreen){
+    try{
+      await document.documentElement.requestFullscreen();
+      nativeMapFullscreen=document.fullscreenElement===document.documentElement;
+      if(nativeMapFullscreen&&!document.body.classList.contains('map-fullscreen'))exitMapFullscreen();
+    }catch(e){}
+  }
+}
+$('#mapFullscreenBtn').onclick=toggleMapFullscreen;
+document.addEventListener('fullscreenchange',()=>{
+  if(nativeMapFullscreen&&!document.fullscreenElement){
+    nativeMapFullscreen=false;
+    showMapFullscreen(false);
+  }
+});
+
 function showTip(id,sx,sy){
   const p=cur(),x=p.props.find(y=>y.id===id);if(!x)return;
   const tip=$('#tip'),T=TYPES[x.type];
@@ -1880,7 +1927,7 @@ $('#projIn').onchange=async ev=>{
 function openProject(id){state.pid=id;state.hist={undo:[],redo:[]};const p=cur();state.mid=p.maps[0].id;state.view=null;state.placing=null;state.adjust=false;persist();renderAll();runGeocoder()}
 $('#undoBtn').onclick=undo;$('#redoBtn').onclick=redo;
 document.addEventListener('keydown',e=>{
-  if(e.key==='Escape'){if($('#modal').classList.contains('open'))closeModal();else if(state.placing){state.placing=null;updateHint()}else if(state.adjust){state.adjust=false;renderToolbar()}return}
+  if(e.key==='Escape'){if($('#modal').classList.contains('open'))closeModal();else if(state.placing){state.placing=null;updateHint()}else if(state.adjust){state.adjust=false;renderToolbar()}else if(document.body.classList.contains('map-fullscreen'))exitMapFullscreen();return}
   const typing=/INPUT|TEXTAREA|SELECT/.test(document.activeElement&&document.activeElement.tagName);
   if(typing||$('#modal').classList.contains('open'))return;
   if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='z'){e.preventDefault();e.shiftKey?redo():undo()}
