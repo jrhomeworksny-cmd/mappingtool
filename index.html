@@ -110,6 +110,11 @@ button{cursor:pointer;-webkit-tap-highlight-color:transparent}
 .tab.add{color:var(--accent)}
 .toolbar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:10px;border-bottom:1px solid var(--line);flex:none}
 .toolbar .chips{flex:1 1 380px}
+#gisStatus{padding:5px 10px;border-bottom:1px solid var(--line);font-size:12px;color:var(--muted);line-height:1.4;flex:none}
+#gisStatus[hidden]{display:none}
+.gis-row{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;padding:11px 0;border-bottom:1px solid var(--line)}
+.gis-opacity{display:flex;align-items:center;gap:8px}.gis-opacity input{width:105px}.gis-opacity span{min-width:36px;text-align:right}
+
 .tbrow2{display:contents}
 .tbexp{display:flex;gap:8px;margin-left:auto;flex:none;align-self:flex-start}
 .toolbar label{font-size:13px;color:var(--muted);display:flex;align-items:center;gap:6px}
@@ -240,6 +245,7 @@ select{min-height:36px;border:1px solid var(--line);border-radius:8px;background
   <section class="stage">
     <nav class="tabs" id="tabs"></nav>
     <div class="toolbar" id="toolbar"></div>
+    <div id="gisStatus" role="status" hidden></div>
     <div class="mapwrap" id="mapwrap">
       <canvas id="map"></canvas>
       <div id="tip"></div>
@@ -624,6 +630,234 @@ function visibleArcgisTileFailure(L,v){
   return false;
 }
 
+/* ---------- optional public GIS overlays ---------- */
+const GIS_COLORS={
+  parcel:'#b45309',wetland:'#087f5b',floodHigh:'#2563eb',floodModerate:'#a855f7',floodOther:'#64748b',
+  soilPrime:'#8a5b28',soilOther:'#eab308',soilUnclassified:'#9ca3af'
+};
+const GIS_DEFS={
+  parcels:{name:'Parcel boundaries',opacity:100,maxMiles:4,legend:[['Parcel boundary',GIS_COLORS.parcel,true]]},
+  flood:{name:'FEMA flood zones',opacity:40,maxMiles:35,source:'FEMA National Flood Hazard Layer',
+    url:'https://hazards.fema.gov/arcgis/rest/services/public/NFHL/MapServer/28',fields:'FLD_ZONE,ZONE_SUBTY,SFHA_TF',
+    legend:[['FEMA special flood hazard',GIS_COLORS.floodHigh],['FEMA 0.2% annual chance',GIS_COLORS.floodModerate],['Other mapped flood zone',GIS_COLORS.floodOther]]},
+  wetlands:{name:'Wetlands',opacity:55,maxMiles:20,source:'USFWS National Wetlands Inventory',
+    url:'https://fwspublicservices.wim.usgs.gov/wetlandsmapservice/rest/services/Wetlands/MapServer/0',fields:'WETLAND_TYPE',
+    legend:[['Mapped wetlands',GIS_COLORS.wetland]]},
+  soils:{name:'Soil classifications',opacity:35,maxMiles:10,source:'USDA NRCS SSURGO',
+    url:'https://apps.geo.fpac.usda.gov/nrcs-geodata/rest/services/soils/cg_soils/FeatureServer/0',fields:'farmlndcl,musym,muname',
+    legend:[['Prime farmland (incl. conditional)',GIS_COLORS.soilPrime],['Other designated farmland',GIS_COLORS.soilOther],['Other or unclassified soils',GIS_COLORS.soilUnclassified]]}
+};
+const GIS_ORDER=['soils','flood','wetlands','parcels'];
+const PARCEL_SOURCES={
+  ny:{source:'NYS GIS / contributing counties',url:'https://services6.arcgis.com/EbVsqZ18sv1kVJ3k/arcgis/rest/services/NYS_Tax_Parcels_Public/FeatureServer/1'},
+  or:{source:'Oregon Department of Forestry / counties',url:'https://gis.odf.oregon.gov/ags1/rest/services/WebMercator/TaxlotsDisplay/MapServer',image:true,
+    layerIds:Array.from({length:36},(_,i)=>i).join(',')}
+};
+const GIS_CACHE=new Map();
+const GIS_MAX_FEATURES=2000;
+function gisOptions(m,id){
+  const def=GIS_DEFS[id],raw=m.gis?.[id]||{};
+  return {enabled:raw.enabled===true,opacity:clamp(Number.isFinite(+raw.opacity)?+raw.opacity:def.opacity,0,100)};
+}
+function gisSourceName(s){
+  return String(s||'Local parcel GIS').trim().slice(0,100);
+}
+function parcelUrl(raw){
+  try{
+    const u=new URL(raw.trim());
+    if(u.protocol!=='https:'||u.username||u.password||u.search||u.hash||!/\/(FeatureServer|MapServer)\/\d+\/?$/i.test(u.pathname))return null;
+    return u.href.replace(/\/$/,'');
+  }catch(e){return null}
+}
+function gisParcelSource(m,region){
+  const pref=m.gisParcelSource||'auto';
+  if(pref==='custom'){
+    const url=parcelUrl(m.gisParcelUrl||'');
+    return url?{source:gisSourceName(m.gisParcelLabel||new URL(url).hostname),url}:null;
+  }
+  if(PARCEL_SOURCES[pref])return PARCEL_SOURCES[pref];
+  const lng=region.lng,lat=region.lat;
+  if(lng>=-80&&lng<=-71.7&&lat>=40.45&&lat<=45.1)return PARCEL_SOURCES.ny;
+  if(lng>=-124.75&&lng<=-116.4&&lat>=41.85&&lat<=46.3)return PARCEL_SOURCES.or;
+  return null;
+}
+// Web Mercator meters, shared by the tiled background, feature geometry and PNG export.
+function gisRegion(v){
+  const metersPerPixel=EARTH/(TS*2**v.Z*v.r);
+  const cx=(v.cx/(TS*2**v.Z)-.5)*EARTH,cy=(.5-v.cy/(TS*2**v.Z))*EARTH;
+  const halfW=v.w*metersPerPixel/2,halfH=v.h*metersPerPixel/2;
+  const lng=lngOf(v.cx,v.Z),lat=latOf(v.cy,v.Z);
+  const miles=Math.max(halfW,halfH)*2*Math.cos(lat*Math.PI/180)/MI;
+  // Align extents to a small grid to reuse requests during short pans.
+  const grid=2**Math.floor(Math.log2(Math.max(halfW,halfH,1)/2));
+  const box=[Math.floor((cx-halfW)/grid)*grid,Math.floor((cy-halfH)/grid)*grid,
+    Math.ceil((cx+halfW)/grid)*grid,Math.ceil((cy+halfH)/grid)*grid];
+  return {cx,cy,metersPerPixel,miles,lng,lat,box};
+}
+async function gisFetch(url,params){
+  const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),22000);
+  try{
+    const response=await fetch(url+'?'+new URLSearchParams(params),{signal:controller.signal});
+    if(!response.ok)throw new Error('Service returned HTTP '+response.status+'.');
+    const json=await response.json();
+    if(json.error)throw new Error(json.error.message||'GIS service returned an error.');
+    return json;
+  }finally{clearTimeout(timer)}
+}
+async function gisFeatures(def,source,region){
+  const geometry={xmin:region.box[0],ymin:region.box[1],xmax:region.box[2],ymax:region.box[3],spatialReference:{wkid:3857}};
+  const spatial={where:'1=1',geometry:JSON.stringify(geometry),geometryType:'esriGeometryEnvelope',inSR:'3857',spatialRel:'esriSpatialRelIntersects',f:'json'};
+  const index=await gisFetch(source.url+'/query',{...spatial,returnIdsOnly:'true',returnGeometry:'false'});
+  const ids=index.objectIds||[];
+  if(ids.length>GIS_MAX_FEATURES)throw new Error('Too many features in view. Zoom in to display the complete layer.');
+  if(!ids.length)return [];
+  const fields=def.fields||index.objectIdFieldName||'OBJECTID';
+  const output=[];
+  // Request explicit IDs in small batches to avoid silently truncated feature responses.
+  for(let offset=0;offset<ids.length;offset+=150){
+    const batch=ids.slice(offset,offset+150);
+    const result=await gisFetch(source.url+'/query',{f:'json',objectIds:batch.join(','),outFields:fields,returnGeometry:'true',outSR:'3857',
+      maxAllowableOffset:String(Math.min(10,region.metersPerPixel*.35)),returnTrueCurves:'false'});
+    if(result.exceededTransferLimit||!Array.isArray(result.features)||result.features.length!==batch.length)throw new Error('The service returned incomplete features. Zoom in and retry.');
+    if(result.spatialReference&&![3857,102100,102113].includes(result.spatialReference.latestWkid||result.spatialReference.wkid))throw new Error('The GIS service returned an unsupported map projection.');
+    output.push(...result.features);
+  }
+  return output;
+}
+async function gisMapImage(source,region){
+  const [left,bottom,right,top]=region.box;
+  const width=Math.min(3072,Math.max(64,Math.ceil((right-left)/region.metersPerPixel)));
+  const height=Math.min(3072,Math.max(64,Math.round(width*(top-bottom)/(right-left))));
+  const params={bbox:region.box.join(','),bboxSR:'3857',imageSR:'3857',size:width+','+height,
+    format:'png32',transparent:'true',f:'json',layers:'show:'+source.layerIds};
+  const result=await gisFetch(source.url+'/export',params);
+  if(!result.href||!result.extent)throw new Error('The parcel image service returned no map.');
+  const href=new URL(result.href,source.url+'/');
+  if(href.protocol!=='https:')href.protocol='https:';
+  const image=await new Promise((resolve,reject)=>{
+    const img=new Image(),timer=setTimeout(()=>reject(new Error('Parcel image timed out.')),22000);
+    img.crossOrigin='anonymous';img.onload=()=>{clearTimeout(timer);resolve(img)};img.onerror=()=>{clearTimeout(timer);reject(new Error('Parcel image could not load.'))};img.src=href.href;
+  });
+  const ex=result.extent;
+  return {image,box:[ex.xmin,ex.ymin,ex.xmax,ex.ymax]};
+}
+function gisEntry(id,def,source,region){
+  const resolution=2**Math.floor(Math.log2(Math.max(region.metersPerPixel,.001)));
+  const key=[id,source.url,region.box.join(','),resolution].join('|');
+  if(GIS_CACHE.has(key))return GIS_CACHE.get(key);
+  const entry={status:'loading',features:[],source:source.source,error:''};
+  GIS_CACHE.set(key,entry);
+  if(GIS_CACHE.size>36)GIS_CACHE.delete(GIS_CACHE.keys().next().value);
+  entry.promise=(source.image?gisMapImage(source,region):gisFeatures(def,source,region)).then(result=>{
+    if(source.image)entry.raster=result;else entry.features=result;
+    entry.status='ready';requestDraw();
+  }).catch(error=>{
+    entry.status='error';entry.error=error.name==='AbortError'?'Service timed out. Retry or zoom in.':error.message;requestDraw();
+  });
+  return entry;
+}
+function gisSlots(m,v,load=true){
+  const region=gisRegion(v),slots=[];
+  for(const id of GIS_ORDER){
+    const config=gisOptions(m,id);if(!config.enabled||!config.opacity)continue;
+    const def=GIS_DEFS[id],source=id==='parcels'?gisParcelSource(m,region):def;
+    const slot={id,def,source,region,opacity:config.opacity/100};
+    if(!source)slot.message='Choose a public parcel source in Layers for this area.';
+    else if(region.miles>def.maxMiles)slot.message='Zoom in to '+def.maxMiles+' miles or less.';
+    else if(load)slot.entry=gisEntry(id,def,source,region);
+    slots.push(slot);
+  }
+  return slots;
+}
+function gisColor(id,attributes){
+  if(id==='parcels')return GIS_COLORS.parcel;
+  if(id==='wetlands')return GIS_COLORS.wetland;
+  if(id==='flood'){
+    const zone=String(attributes.FLD_ZONE||''),subtype=String(attributes.ZONE_SUBTY||'');
+    if(attributes.SFHA_TF==='T'||/^[AV]/.test(zone))return GIS_COLORS.floodHigh;
+    if(/0\.2\s*PCT|0\.2\s*PERCENT/i.test(subtype))return GIS_COLORS.floodModerate;
+    return GIS_COLORS.floodOther;
+  }
+  const soil=String(attributes.farmlndcl||'');
+  if(!/not prime/i.test(soil)&&/prime farmland/i.test(soil))return GIS_COLORS.soilPrime;
+  if(/importance|unique farmland/i.test(soil))return GIS_COLORS.soilOther;
+  return GIS_COLORS.soilUnclassified;
+}
+function drawGis(ctx,v,slots){
+  for(const slot of slots){
+    const entry=slot.entry;if(entry?.status!=='ready')continue;
+    const {cx,cy,metersPerPixel}=slot.region;
+    const px=x=>v.w/2+(x-cx)/metersPerPixel,py=y=>v.h/2+(cy-y)/metersPerPixel;
+    ctx.save();ctx.globalAlpha=slot.opacity;
+    if(entry.raster){
+      const [left,bottom,right,top]=entry.raster.box;
+      ctx.drawImage(entry.raster.image,px(left),py(top),(right-left)/metersPerPixel,(top-bottom)/metersPerPixel);
+    }else{
+      ctx.lineWidth=(slot.id==='parcels'?1.25:.75)*(v.overlayScale||v.r);
+      for(const f of entry.features){
+        const rings=f.geometry?.rings;if(!Array.isArray(rings))continue;
+        const color=gisColor(slot.id,f.attributes||{});
+        ctx.beginPath();
+        for(const ring of rings){
+          if(ring.length<3)continue;
+          ctx.moveTo(px(ring[0][0]),py(ring[0][1]));
+          for(let j=1;j<ring.length;j++)ctx.lineTo(px(ring[j][0]),py(ring[j][1]));
+          ctx.closePath();
+        }
+        if(slot.id!=='parcels'){ctx.fillStyle=color;ctx.fill('evenodd')}
+        ctx.strokeStyle=color;ctx.stroke();
+      }
+    }
+    ctx.restore();
+  }
+}
+function gisStatus(slots){
+  const status=$('#gisStatus');
+  status.hidden=!slots.length;
+  const notes=slots.map(s=>{
+    const e=s.entry;
+    const detail=s.message||(e?.status==='error'?e.error:e?.status==='loading'?'Loading…':e?.status==='ready'?(e.raster?'Loaded':e.features.length?e.features.length+' '+(e.features.length===1?'feature':'features')+' loaded':'No features returned; coverage may be unavailable.'):'Loading…');
+    return s.def.name+' — '+detail;
+  });
+  const text=notes.join('  •  ');if(status.textContent!==text)status.textContent=text;
+}
+function gisAttribution(base,slots){
+  const sources=slots.filter(s=>s.entry?.status==='ready').map(s=>s.source.source+(!s.entry.raster&&!s.entry.features.length?' (no features returned)':''));
+  return [base,...new Set(sources)].filter(Boolean).join(' · ');
+}
+function gisLegend(slots){
+  return slots.filter(s=>s.entry?.status==='ready').flatMap(s=>s.source.image?
+    [['Oregon taxlot lines','#374151',true]]:s.def.legend);
+}
+function gisPanel(){
+  const m=curMap(),controls={};
+  const rows=['parcels','flood','wetlands','soils'].map(id=>{
+    const def=GIS_DEFS[id],config=gisOptions(m,id);
+    const enabled=h('input',{type:'checkbox',checked:config.enabled});
+    const percentage=h('span',{class:'note'},config.opacity+'%');
+    const opacity=h('input',{type:'range',min:0,max:100,step:5,value:config.opacity,'aria-label':def.name+' opacity',oninput:e=>{percentage.textContent=e.target.value+'%'}});
+    controls[id]={enabled,opacity};
+    return h('div',{class:'gis-row'},h('label',{class:'chk'},enabled,h('b',{},def.name)),h('div',{class:'gis-opacity'},opacity,percentage));
+  });
+  const source=h('select',{},[['auto','Automatic (New York / Oregon)'],['ny','New York public tax parcels'],['or','Oregon statewide taxlots'],['custom','Custom county parcel layer']].map(([id,label])=>h('option',{value:id,selected:(m.gisParcelSource||'auto')===id},label)));
+  const url=h('input',{type:'url',value:m.gisParcelUrl||'',placeholder:'https://…/FeatureServer/0'});
+  const label=h('input',{type:'text',value:m.gisParcelLabel||'',placeholder:'County Assessor GIS'});
+  const custom=h('div',{},fld('Public parcel layer URL',url),fld('Source name for report',label));
+  const update=()=>{custom.hidden=source.value!=='custom'};source.onchange=update;update();
+  const error=h('p',{class:'note',style:'color:var(--bad)'});
+  openModal('Layers',h('div',{},
+    h('p',{class:'note'},'Choose which GIS layers appear on this map. Their visibility and opacity are saved with this map and used in PNG exports.'),
+    ...rows,fld('Parcel data source',source),custom,
+    h('p',{class:'note'},'New York covers participating counties. Oregon taxlot dates vary by county. For other areas, select Custom and enter a public polygon FeatureServer or MapServer layer URL ending in a layer number.'),
+    h('p',{class:'note'},'Flood zones: FEMA NFHL. Wetlands: USFWS NWI. Soil colors: USDA NRCS SSURGO farmland classification. Zoom in when a layer is too detailed for the current view. A blank layer may indicate unavailable data. Parcel lines are approximate; verify source maps for appraisal use.'),error),
+    [{label:'Refresh data',on:()=>{GIS_CACHE.clear();requestDraw();toast('GIS data will be refreshed.')}},{label:'Cancel',on:closeModal},{label:'Save layers',pri:true,on:()=>{
+      if(controls.parcels.enabled.checked&&source.value==='custom'&&!parcelUrl(url.value)){error.textContent='Enter a valid public HTTPS polygon service layer URL ending in /FeatureServer/0 or /MapServer/0.';return}
+      const opts=Object.fromEntries(Object.entries(controls).map(([id,c])=>[id,{enabled:c.enabled.checked,opacity:+c.opacity.value}]));
+      commit(()=>{const mm=curMap();mm.gis=opts;mm.gisParcelSource=source.value;mm.gisParcelUrl=parcelUrl(url.value)||'';mm.gisParcelLabel=label.value.trim().slice(0,100)});
+      closeModal();
+    }}]);
+}
+
 /* ---------- pins & labels ---------- */
 function rr(ctx,x,y,w,h,r){ctx.beginPath();ctx.moveTo(x+r,y);ctx.arcTo(x+w,y,x+w,y+h,r);ctx.arcTo(x+w,y+h,x,y+h,r);ctx.arcTo(x,y+h,x,y,r);ctx.arcTo(x,y,x+w,y,r);ctx.closePath()}
 function pinGeom(type,s){return{R:11*s,L:27*s}}
@@ -736,7 +970,7 @@ function niceScale(mPerPx,maxPx){
   for(const mi of c){if(mi*MI/mPerPx<=maxPx)best=mi}
   return{mi:best,px:best*MI/mPerPx,label:best<.1?Math.round(best*5280)+' ft':(best+' mi')};
 }
-function drawDecor(ctx,W,H,s,p,m,mPerPx,attr,dry){
+function drawDecor(ctx,W,H,s,p,m,mPerPx,attr,dry,gis=[]){
   const e=m.exp,pad=10*s,rects=[];
   ctx.textBaseline='middle';ctx.textAlign='left';
   const box=(x,y,w,hh)=>{rects.push({x:x-3*s,y:y-3*s,w:w+6*s,h:hh+6*s});if(dry)return;ctx.save();ctx.shadowColor='rgba(0,0,0,.18)';ctx.shadowBlur=4*s;rr(ctx,x,y,w,hh,5*s);ctx.fillStyle='rgba(255,255,255,.94)';ctx.fill();ctx.restore()};
@@ -755,13 +989,27 @@ function drawDecor(ctx,W,H,s,p,m,mPerPx,attr,dry){
   const attrH=attr===null?0:11*s;
   if(e.legend){
     const present=TK.filter(t=>propsOn(p,m).some(x=>x.type===t&&hasLoc(x)));
-    if(present.length){
-      ctx.font=`600 ${10.5*s}px Figtree, Arial, sans-serif`;
+    const overlayRows=gisLegend(gis);
+    if(present.length||overlayRows.length){
+      const rowCount=present.length+overlayRows.length;
       const names=present.map(t=>t==='subject'&&subjCount(p)>1?'Subject properties':TYPES[t].plural);
-      const tw=Math.max(...names.map(n=>ctx.measureText(n).width));
-      const rowH=19*s,w=tw+40*s,hh=present.length*rowH+12*s,x=pad,y=H-pad-Math.max(attrH,0)-hh;
+      const unit=Math.min(s,(H-2*pad-Math.max(attrH,0))/(rowCount*19+12));
+      const rowH=19*unit;
+      ctx.font=`600 ${10.5*unit}px Figtree, Arial, sans-serif`;
+      const labels=[...names,...overlayRows.map(r=>r[0])];
+      const tw=Math.max(...labels.map(n=>ctx.measureText(n).width));
+      const w=Math.min(W-2*pad,tw+40*unit),hh=rowCount*rowH+12*unit,x=pad,y=H-pad-Math.max(attrH,0)-hh;
       box(x,y,w,hh);
-      if(!dry)present.forEach((t,i)=>{const yy=y+6*s+rowH*i+rowH/2,k=.52,G=pinGeom(t,s*k);drawPin(ctx,x+13*s,yy+(G.L+G.R)/2,t,s*k);ctx.fillStyle='#15181d';ctx.font=`600 ${10.5*s}px Figtree, Arial, sans-serif`;ctx.fillText(names[i],x+26*s,yy)});
+      if(!dry){
+        present.forEach((t,i)=>{const yy=y+6*unit+rowH*i+rowH/2,k=.52,G=pinGeom(t,unit*k);drawPin(ctx,x+13*unit,yy+(G.L+G.R)/2,t,unit*k);ctx.fillStyle='#15181d';ctx.font=`600 ${10.5*unit}px Figtree, Arial, sans-serif`;ctx.fillText(names[i],x+26*unit,yy,w-28*unit)});
+        overlayRows.forEach(([name,color,line],i)=>{
+          const yy=y+6*unit+rowH*(present.length+i)+rowH/2;
+          ctx.fillStyle=color;ctx.strokeStyle=color;ctx.lineWidth=Math.max(1,1.5*unit);
+          if(line){ctx.beginPath();ctx.moveTo(x+6*unit,yy);ctx.lineTo(x+20*unit,yy);ctx.stroke()}
+          else ctx.fillRect(x+6*unit,yy-5*unit,14*unit,10*unit);
+          ctx.fillStyle='#15181d';ctx.font=`600 ${10.5*unit}px Figtree, Arial, sans-serif`;ctx.fillText(name,x+26*unit,yy,w-28*unit);
+        });
+      }
     }
   }
   if(e.scale&&mPerPx>0){
@@ -826,10 +1074,11 @@ function draw(){
   const Z=Math.log2(G.k),{layers,err,pending}=layersFor(p,m.basemap,m.wayback);
   const v={Z,cx:wx(state.view.lng,Z),cy:wy(state.view.lat,Z),w:canvas.width,h:canvas.height,r:dpr,tz:Math.round(Z+(dpr>1.4?.4:0))};
   for(const L of layers)drawLayer(ctx,L,v);
+  const gis=gisSlots(m,v);drawGis(ctx,v,gis);gisStatus(gis);
   const msg=$('#msg');
   const failedArcgis=layers.some(L=>L.arcgis&&visibleArcgisTileFailure(L,v));
   if(err||pending||failedArcgis){msg.textContent=err||(failedArcgis?'ArcGIS tiles could not load. Check your key, permissions and internet connection in Settings.':'Connecting to Google maps…');msg.style.display='block'}else msg.style.display='none';
-  $('#attr').textContent=attrText(p,m.basemap,layers);
+  const attribution=gisAttribution(attrText(p,m.basemap,layers),gis);$('#attr').textContent=attribution;$('#attr').title=attribution;
   // frame mask
   const F=G.fr;ctx.save();ctx.scale(dpr,dpr);
   ctx.fillStyle='rgba(20,24,29,.32)';ctx.beginPath();ctx.rect(0,0,cw,ch);ctx.rect(F.x,F.y,F.w,F.h);ctx.fill('evenodd');
@@ -840,10 +1089,10 @@ function draw(){
   if(state.drag&&state.drag.pin){const d=state.drag;items=items.map(it=>it.prop.id===d.pin?{...it,x:d.x,y:d.y}:it)}
   if(m.spread!==false)items=declutter(items,s,state.drag&&state.drag.pin);
   const mpp=EARTH*Math.cos(state.view.lat*Math.PI/180)/TS*state.view.span/F.w;
-  ctx.save();ctx.translate(F.x,F.y);const deco=drawDecor(ctx,F.w,F.h,ds,p,m,mpp,'',true).map(r=>({...r,x:r.x+F.x,y:r.y+F.y}));ctx.restore();
+  ctx.save();ctx.translate(F.x,F.y);const deco=drawDecor(ctx,F.w,F.h,ds,p,m,mpp,'',true,gis).map(r=>({...r,x:r.x+F.x,y:r.y+F.y}));ctx.restore();
   const placed=layoutLabels(ctx,items,ls,{x:F.x,y:F.y,w:F.w,h:F.h},m.labels,deco,s);
   drawPins(ctx,items,s);drawLabels(ctx,placed,ls);
-  ctx.save();ctx.translate(F.x,F.y);ctx.beginPath();ctx.rect(0,0,F.w,F.h);ctx.clip();drawDecor(ctx,F.w,F.h,ds,p,m,mpp,'');ctx.restore();
+  ctx.save();ctx.translate(F.x,F.y);ctx.beginPath();ctx.rect(0,0,F.w,F.h);ctx.clip();drawDecor(ctx,F.w,F.h,ds,p,m,mpp,'',false,gis);ctx.restore();
   ctx.restore();
   hits=items.map(it=>{const {R,L}=pinGeom(it.type,s);return{id:it.prop.id,x:it.x,y:it.y-L,r:Math.max(R+3,TOUCH?18:10),it}});
   for(const pl of placed){const hI=hits.find(q=>q.id===pl.it.prop.id);if(hI)hI.rect=pl.rect}
@@ -945,23 +1194,29 @@ async function renderExport(p,m){
   const {layers,err}=layersFor(p,m.basemap,m.wayback);
   if(err)throw new Error(err);
   if(p.provider==='google'&&!m.wayback&&!layers.length)throw new Error('Google maps are still connecting. Try again in a moment.');
-  const v={Z,cx:wx(v0.lng,Z),cy:wy(v0.lat,Z),w:W,h:H,r:1,tz:Math.round(Z-Math.log2(tp))};
+  const v={Z,cx:wx(v0.lng,Z),cy:wy(v0.lat,Z),w:W,h:H,r:1,tz:Math.round(Z-Math.log2(tp)),overlayScale:e.dpi/96};
+  const gis=gisSlots(m,v);
+  const unavailable=gis.find(s=>s.message);if(unavailable)throw new Error(unavailable.def.name+': '+unavailable.message);
   const waits=[];for(const L of layers)drawLayer(ctx,L,v,waits);
   await Promise.race([Promise.all(waits),sleep(25000)]);
+  await Promise.all(gis.map(s=>s.entry.promise));
+  const failed=gis.find(s=>s.entry.status!=='ready');if(failed)throw new Error(failed.def.name+': '+failed.entry.error);
   if(layers.some(L=>L.arcgis&&visibleArcgisTileFailure(L,v)))throw new Error('ArcGIS map tiles could not load. Check your API key and permissions before exporting.');
   ctx.fillStyle='#e4e7e3';ctx.fillRect(0,0,W,H);
   for(const L of layers)drawLayer(ctx,L,v);
+  drawGis(ctx,v,gis);
   const X0=wx(v0.lng,0),Y0=wy(v0.lat,0);
   let items=pinItems(p,m,x=>({x:W/2+(wx(x.lng,0)-X0)*k,y:H/2+(wy(x.lat,0)-Y0)*k}));
   const zf=zoomPinF(span,v0.lat),ps=sym*zf,pls=sym*labelF(zf);
   if(m.spread!==false)items=declutter(items,ps);
   let attr=attrText(p,m.basemap,layers);
   if(layers[0]&&layers[0].google){const g=await googleCopyright(layers[0].google,v0,span,W,H,Z).catch(()=>null);if(g)attr='Google · '+g}
+  attr=gisAttribution(attr,gis);
   const mPerPx=EARTH*Math.cos(v0.lat*Math.PI/180)/TS*span/W;
-  const deco=drawDecor(ctx,W,H,sym,p,m,mPerPx,attr,true);
+  const deco=drawDecor(ctx,W,H,sym,p,m,mPerPx,attr,true,gis);
   const placed=layoutLabels(ctx,items,pls,{x:0,y:0,w:W,h:H},m.labels,deco,ps);
   drawPins(ctx,items,ps);drawLabels(ctx,placed,pls);
-  drawDecor(ctx,W,H,sym,p,m,mPerPx,attr);
+  drawDecor(ctx,W,H,sym,p,m,mPerPx,attr,false,gis);
   let blob;
   try{blob=await new Promise((res,rej)=>cv.toBlob(b=>b?res(b):rej(new Error('empty')),'image/png'))}
   catch(x){throw new Error('The browser blocked reading the map tiles for export. Try another base map source in Settings.')}
@@ -1178,7 +1433,9 @@ function renderToolbar(){
   const exp=h('div',{class:'tbexp'},
     h('button',{class:'btn',onclick:exportDlg,title:'Image size, export options and Export all maps'},exportCap(m.exp)),
     h('button',{class:'btn pri',onclick:()=>exportOne(curMap())},'Export PNG'));
-  tb.append(chips,exp,h('div',{class:'tbbreak'}),h('div',{class:'tbrow2'},seg,...(wbBtn?[wbBtn]:[]),
+  const gisCount=GIS_ORDER.filter(id=>gisOptions(m,id).enabled).length;
+  const gisBtn=h('button',{class:'btn'+(gisCount?' on':''),onclick:gisPanel,title:'Show parcel, flood, wetland and soil layers'},'Layers'+(gisCount?' ('+gisCount+')':''));
+  tb.append(chips,exp,h('div',{class:'tbbreak'}),h('div',{class:'tbrow2'},seg,gisBtn,...(wbBtn?[wbBtn]:[]),
     h('select',{title:'Pin labels',onchange:ev=>commit(()=>{curMap().labels=ev.target.value})},[['auto','Labels: auto-fit'],['full','Labels: full'],['short','Labels: short'],['none','Pins only']].map(([v,l])=>h('option',{value:v,selected:m.labels===v},l))),
     h('button',{class:'btn',onclick:()=>{refit();toast('Fitted to the pins on this map.')}},'Fit pins'),
     h('button',{class:'btn'+(m.spread!==false?' on':''),title:'Spread overlapping pins apart, with a leader line to each exact location','aria-pressed':m.spread!==false?'true':'false',onclick:()=>commit(()=>{const mm=curMap();mm.spread=mm.spread===false})},'Spread overlapping'),
