@@ -216,7 +216,7 @@ select{min-height:36px;border:1px solid var(--line);border-radius:8px;background
   <button class="btn ghost" id="undoBtn" title="Undo (Ctrl+Z)">Undo</button>
   <button class="btn ghost hide-s" id="redoBtn" title="Redo (Ctrl+Shift+Z)">Redo</button>
   <div class="seg" id="provSeg" title="Geocoding and map source for this project">
-    <button data-v="free">Free</button><button data-v="google">Google</button>
+    <button data-v="free">Free</button><button data-v="google">Google</button><button data-v="arcgis">ArcGIS</button>
   </div>
   <button class="btn hide-s" id="saveFileBtn" title="Download this project as a file to share or back up">Save file</button>
   <button class="btn" id="settingsBtn">Settings</button>
@@ -362,7 +362,7 @@ const LS={
   set(k,v){try{localStorage.setItem(k,JSON.stringify(v));return true}catch(e){return false}}
 };
 let projects=LS.get('cm.projects',null);
-let settings=Object.assign({googleKey:'',freeStreet:'esri',freeAerial:'esri',gs:{},colors:{}},LS.get('cm.settings',{}));
+let settings=Object.assign({googleKey:'',arcgisKey:'',arcgisStreet:'streets',freeStreet:'esri',freeAerial:'esri',gs:{},colors:{}},LS.get('cm.settings',{}));
 function applyColors(){for(const t of TK){const c=settings.colors&&/^#[0-9a-f]{6}$/i.test(settings.colors[t]||'')?settings.colors[t]:DEFAULT_COLORS[t];TYPES[t].color=c;TYPES[t].ink=inkFor(c)}}
 applyColors();
 const state={pid:null,mid:null,adjust:false,placing:null,hist:{undo:[],redo:[]},view:null,drag:null};
@@ -427,7 +427,7 @@ function tile(url){
   let t=tiles.get(url);
   if(!t){
     t={img:new Image(),ok:false,bad:false};t.img.crossOrigin='anonymous';
-    t.p=new Promise(res=>{t.img.onload=()=>{t.ok=true;res();requestDraw()};t.img.onerror=()=>{t.bad=true;res()}});
+    t.p=new Promise(res=>{t.img.onload=()=>{t.ok=true;res();requestDraw()};t.img.onerror=()=>{t.bad=true;res();requestDraw()}});
     t.img.src=url;tiles.set(url,t);
     if(tiles.size>2500){const k=tiles.keys().next().value;tiles.delete(k)}
   }
@@ -464,10 +464,29 @@ function googleHelp(m){
   if(/API key not valid|invalid/i.test(m))return 'Google says the API key is not valid. Copy it again from Google Cloud → Credentials.';
   return m;
 }
+const ARCGIS_STATIC='https://static-map-tiles-api.arcgis.com/arcgis/rest/services/static-basemap-tiles-service/v1/arcgis/';
+const ARCGIS_IMAGERY='https://ibasemaps-api.arcgis.com/arcgis/rest/services/World_Imagery/MapServer';
+const ARCGIS_ATTR='Powered by Esri · TomTom, Garmin, FAO, NOAA, USGS, © OpenStreetMap contributors, GIS User Community';
+const ARCGIS_IMAGE_ATTR='Powered by Esri · Maxar, Earthstar Geographics, GIS User Community';
+const arcKey=()=>settings.arcgisKey.trim();
+function arcTileLayer(style){
+  const token=encodeURIComponent(arcKey());
+  return{max:22,arcgis:true,attr:ARCGIS_ATTR,url:(z,x,y)=>ARCGIS_STATIC+style+'/static/tile/'+z+'/'+y+'/'+x+'?token='+token};
+}
+function arcImageryLayer(){
+  const token=encodeURIComponent(arcKey());
+  return{max:19,arcgis:true,attr:ARCGIS_IMAGE_ATTR,url:(z,x,y)=>ARCGIS_IMAGERY+'/tile/'+z+'/'+y+'/'+x+'?token='+token};
+}
 function layersFor(p,basemap,wb){
+  if(p.provider==='arcgis'&&!arcKey())return{layers:[],err:'Enter your ArcGIS API key in Settings to use ArcGIS maps.'};
+  if(p.provider==='arcgis'&&!(wb&&wb.rel&&basemap!=='street')){
+    if(basemap==='street')return{layers:[arcTileLayer(settings.arcgisStreet==='outdoor'?'outdoor':settings.arcgisStreet==='light-gray'?'light-gray':'streets')]};
+    const a=arcImageryLayer();
+    return{layers:basemap==='hybrid'?[a,arcTileLayer('imagery/labels')]:[a]};
+  }
   if(wb&&wb.rel&&basemap!=='street'){
     const a=wbLayer(wb);
-    return{layers:basemap==='hybrid'?[a,...FREE.labels]:[a]};
+    return{layers:basemap==='hybrid'?[a,...(p.provider==='arcgis'?[arcTileLayer('imagery/labels')]:FREE.labels)]:[a]};
   }
   if(p.provider==='google'){
     const kind=basemap==='street'?'roadmap':basemap==='aerial'?'satellite':'hybrid';
@@ -570,7 +589,7 @@ function waybackDlg(){
 }
 function attrText(p,basemap,ls){
   if(p.provider==='google'&&!(ls[0]&&ls[0].wb))return'Google · Map data © Google';
-  return ls.map(l=>l.attr).filter(Boolean).join(' · ');
+  return [...new Set(ls.map(l=>l.attr).filter(Boolean))].join(' · ');
 }
 /* v: {Z, cx, cy (world px at Z for center), w, h (device px), r (device px per logical px), tz} */
 function drawLayer(ctx,L,v,collect){
@@ -591,6 +610,18 @@ function drawLayer(ctx,L,v,collect){
       }
     }
   }
+}
+
+function visibleArcgisTileFailure(L,v){
+  const tz=clamp(v.tz,0,L.max),lt=TS*2**(v.Z-tz),n=2**tz;
+  const ox=v.cx-v.w/v.r/2,oy=v.cy-v.h/v.r/2;
+  for(let y=Math.max(0,Math.floor(oy/lt));y<=Math.min(n-1,Math.floor((oy+v.h/v.r)/lt));y++){
+    for(let x=Math.floor(ox/lt);x<=Math.floor((ox+v.w/v.r)/lt);x++){
+      const t=tiles.get(L.url(tz,((x%n)+n)%n,y));
+      if(t&&t.bad)return true;
+    }
+  }
+  return false;
 }
 
 /* ---------- pins & labels ---------- */
@@ -796,7 +827,8 @@ function draw(){
   const v={Z,cx:wx(state.view.lng,Z),cy:wy(state.view.lat,Z),w:canvas.width,h:canvas.height,r:dpr,tz:Math.round(Z+(dpr>1.4?.4:0))};
   for(const L of layers)drawLayer(ctx,L,v);
   const msg=$('#msg');
-  if(err||pending){msg.textContent=err||'Connecting to Google maps…';msg.style.display='block'}else msg.style.display='none';
+  const failedArcgis=layers.some(L=>L.arcgis&&visibleArcgisTileFailure(L,v));
+  if(err||pending||failedArcgis){msg.textContent=err||(failedArcgis?'ArcGIS tiles could not load. Check your key, permissions and internet connection in Settings.':'Connecting to Google maps…');msg.style.display='block'}else msg.style.display='none';
   $('#attr').textContent=attrText(p,m.basemap,layers);
   // frame mask
   const F=G.fr;ctx.save();ctx.scale(dpr,dpr);
@@ -916,6 +948,7 @@ async function renderExport(p,m){
   const v={Z,cx:wx(v0.lng,Z),cy:wy(v0.lat,Z),w:W,h:H,r:1,tz:Math.round(Z-Math.log2(tp))};
   const waits=[];for(const L of layers)drawLayer(ctx,L,v,waits);
   await Promise.race([Promise.all(waits),sleep(25000)]);
+  if(layers.some(L=>L.arcgis&&visibleArcgisTileFailure(L,v)))throw new Error('ArcGIS map tiles could not load. Check your API key and permissions before exporting.');
   ctx.fillStyle='#e4e7e3';ctx.fillRect(0,0,W,H);
   for(const L of layers)drawLayer(ctx,L,v);
   const X0=wx(v0.lng,0),Y0=wy(v0.lat,0);
@@ -1036,6 +1069,22 @@ async function geoGoogle(addr){
     throw e;
   }
 }
+async function geoArcgis(addr){
+  if(!arcKey())throw fatal('Add an ArcGIS API key in Settings.');
+  const query=new URLSearchParams({SingleLine:addr,outFields:'Addr_type',outSR:'4326',maxLocations:'1',forStorage:'true',f:'json',token:arcKey()});
+  const response=await fetch('https://geocode-api.arcgis.com/arcgis/rest/services/World/GeocodeServer/findAddressCandidates?'+query);
+  const data=await response.json().catch(()=>({}));
+  if(!response.ok||data.error){
+    const code=data.error?.code||response.status;
+    if([401,403,498,499].includes(+code))throw fatal('ArcGIS denied address lookup. Enable Geocoding (stored) for this API key.');
+    throw new Error('ArcGIS address lookup failed ('+code+').');
+  }
+  const candidate=data.candidates?.[0];
+  if(!candidate||candidate.score<80||!Number.isFinite(candidate.location?.x)||!Number.isFinite(candidate.location?.y))return null;
+  const type=candidate.attributes?.Addr_type;
+  const precision=type==='PointAddress'&&candidate.score>=95?'rooftop':type==='StreetAddress'?'street':'approx';
+  return{lat:candidate.location.y,lng:candidate.location.x,precision,source:'ArcGIS',matched:candidate.address};
+}
 let gcBusy=false;
 async function runGeocoder(){
   if(gcBusy)return;gcBusy=true;
@@ -1047,7 +1096,7 @@ async function runGeocoder(){
       if(!pend.length){st.textContent='';break}
       st.textContent='Locating '+pend.length+' address'+(pend.length>1?'es':'')+'…';
       const prop=pend[0],provider=p.provider;let res=null,err=null;
-      try{res=await(provider==='google'?geoGoogle(prop.address):geoFree(prop.address))}catch(e){err=e}
+      try{res=await(provider==='google'?geoGoogle(prop.address):provider==='arcgis'?geoArcgis(prop.address):geoFree(prop.address))}catch(e){err=e}
       const live=cur()&&cur().props.find(x=>x.id===prop.id);
       if(live&&live.status==='pending'){
         if(res){Object.assign(live,{lat:res.lat,lng:res.lng,status:'ok',precision:res.precision,source:res.source,matched:res.matched||''});delete live.error}
@@ -1082,7 +1131,7 @@ function statusLine(p,x){
 function relocateOne(id){
   const p0=cur(),x0=p0.props.find(y=>y.id===id);if(!x0||!x0.address){toast('Add an address first.');return}
   commit(p=>{const x=p.props.find(y=>y.id===id);if(x){x.status='pending';delete x.lat;delete x.lng;delete x.precision;delete x.error}});
-  toast('Looking up '+idLabel(p0,x0)+' again'+(p0.provider==='google'?' with Google':'')+'. Undo restores your pin.',4500);runGeocoder();
+  toast('Looking up '+idLabel(p0,x0)+' again'+(p0.provider==='google'?' with Google':p0.provider==='arcgis'?' with ArcGIS':'')+'. Undo restores your pin.',4500);runGeocoder();
 }
 function renderSide(){
   const p=cur(),box=$('#plist'),m=curMap();box.replaceChildren();
@@ -1466,7 +1515,7 @@ $('#fieldsBtn').onclick=()=>{
     [{label:'Cancel',on:closeModal},{label:'Save',pri:true,on:()=>{commit(p=>{p.fields=order;p.hidden=[...hidden]});closeModal()}}]);
 };
 $('#regeoBtn').onclick=()=>{
-  const p=cur(),src=p.provider==='google'?'Google':'the free services';
+  const p=cur(),src=p.provider==='google'?'Google':p.provider==='arcgis'?'ArcGIS':'the free services';
   const cand=p.props.filter(x=>x.precision!=='manual'&&x.address);
   if(!cand.length){toast('Nothing to re-locate. Hand-placed pins are kept as they are.');return}
   confirmDlg('Re-locate addresses?',`${cand.length} address${cand.length>1?'es':''} will be looked up again using ${src}. Pins you placed by hand or entered as coordinates stay where they are.`,'Re-locate',()=>{
@@ -1475,13 +1524,19 @@ $('#regeoBtn').onclick=()=>{
 $('#provSeg').onclick=ev=>{
   const v=ev.target.dataset&&ev.target.dataset.v;if(!v||v===cur().provider)return;
   if(v==='google'&&!gKey()){settingsDlg('Add your Google API key to use Google maps and geocoding.');return}
+  if(v==='arcgis'&&!arcKey()){settingsDlg('Add your ArcGIS API key to use ArcGIS maps and geocoding.');return}
   commit(p=>{p.provider=v});
-  const n=cur().props.filter(x=>x.precision!=='manual'&&x.status==='ok'&&x.source!==(v==='google'?'Google':'')).length;
-  if(v==='google'&&n)toast(n+' pins were located with free services. Use “Re-locate addresses” to redo them with Google.',6500);
+  const target=v==='google'?'Google':v==='arcgis'?'ArcGIS':'';
+  const n=cur().props.filter(x=>x.precision!=='manual'&&x.status==='ok'&&x.source!==target).length;
+  if(target&&n)toast(n+' pins were located with another service. Use “Re-locate addresses” to redo them with '+target+'.',6500);
 };
 function settingsDlg(note){
   const key=h('input',{type:'password',value:settings.googleKey,placeholder:HAS_BUILTIN?'Using the built-in key — leave empty':'AIza…',autocomplete:'off'});
   const show=h('input',{type:'checkbox',onchange:()=>{key.type=show.checked?'text':'password'}});
+  const ak=h('input',{type:'password',value:settings.arcgisKey,placeholder:'ArcGIS API key',autocomplete:'off'});
+  const ashow=h('input',{type:'checkbox',onchange:()=>{ak.type=ashow.checked?'text':'password'}});
+  const ast=h('select',{},[['streets','ArcGIS Streets'],['outdoor','ArcGIS Outdoor (terrain)'],['light-gray','ArcGIS Light Gray']].map(([v,l])=>h('option',{value:v,selected:settings.arcgisStreet===v},l)));
+  const arResult=h('p',{class:'note'});
   const st=h('select',{},Object.entries(FREE.street).map(([k,v])=>h('option',{value:k,selected:settings.freeStreet===k},v.name)));
   const ae=h('select',{},Object.entries(FREE.aerial).map(([k,v])=>h('option',{value:k,selected:settings.freeAerial===k},v.name)));
   const res=h('p',{class:'note'});
@@ -1494,7 +1549,7 @@ function settingsDlg(note){
     const used={};for(const t of TK)(used[pick[t].toLowerCase()]=used[pick[t].toLowerCase()]||[]).push(TYPES[t].plural);
     const dup=Object.values(used).find(a=>a.length>1);clash.textContent=dup?dup.join(' and ')+' share a colour, so they will look the same on the map.':''};
   drawCols();
-  const save=()=>{const nk=key.value.trim();if(nk!==settings.googleKey){settings.googleKey=nk;settings.gs={};for(const k in gState)delete gState[k];gmAuthFail=false}settings.freeStreet=st.value;settings.freeAerial=ae.value;
+  const save=()=>{const nk=key.value.trim();if(nk!==settings.googleKey){settings.googleKey=nk;settings.gs={};for(const k in gState)delete gState[k];gmAuthFail=false}settings.freeStreet=st.value;settings.freeAerial=ae.value; if(settings.arcgisKey!==ak.value.trim())tiles.clear();settings.arcgisKey=ak.value.trim();settings.arcgisStreet=ast.value;
     settings.colors=Object.fromEntries(TK.filter(t=>pick[t]!==DEFAULT_COLORS[t]).map(t=>[t,pick[t]]));applyColors();saveSettings();renderAll()};
   openModal('Settings',h('div',{},
     note?h('p',{style:'font-weight:600'},note):null,
@@ -1502,6 +1557,23 @@ function settingsDlg(note){
     fld('Google Maps API key',key),HAS_BUILTIN?h('p',{class:'note',style:'color:var(--ok);font-weight:600'},'This site has a built-in Google key, so you can leave this empty. A key entered here is used in this browser instead.'):null,h('label',{class:'chk'},show,'Show key'),
     h('p',{class:'note'},'In Google Cloud, enable the Map Tiles API, Maps JavaScript API and Geocoding API for this key, and set a daily quota so usage stays inside the free monthly allowance. The key is stored only in this browser — never in project files.'),
     res,
+    h('h4',{style:'margin:18px 0 6px'},'ArcGIS Location Platform'),
+    fld('ArcGIS API key',ak),h('label',{class:'chk'},ashow,'Show key'),
+    fld('ArcGIS street map style',ast),
+    h('p',{class:'note'},'Enable Static Basemap Tiles, Basemap Styles and Geocoding (stored) in your ArcGIS API key credentials. The key is saved in this browser; exported project files contain coordinates and project data only. Stored address lookups can incur charges.'),
+    h('button',{class:'btn',type:'button',onclick:async()=>{
+      const k=ak.value.trim();if(!k){arResult.textContent='Enter your ArcGIS API key first.';return}
+      arResult.textContent='Testing ArcGIS basemap access…';
+      try{
+        const token=encodeURIComponent(k);
+        const result=await fetch(ARCGIS_STATIC+'streets/static?f=json&token='+token);
+        const info=await result.json();
+        if(!result.ok||info.error||!info.tileInfo)throw new Error('Check the key and Static Basemap Tiles privilege.');
+        const image=await fetch(ARCGIS_IMAGERY+'/tile/2/1/1?token='+token);
+        if(!image.ok||!(image.headers.get('content-type')||'').startsWith('image/'))throw new Error('Street tiles work; check the Basemap Styles privilege for imagery.');
+        arResult.textContent='ArcGIS basemap and imagery access verified.';arResult.style.color='var(--ok)';
+      }catch(e){arResult.textContent='Problem: '+e.message;arResult.style.color='var(--bad)'}
+    }},'Test ArcGIS key'),arResult,
     h('h4',{style:'margin:18px 0 6px'},'Free mode map sources'),
     h('div',{class:'row2'},fld('Street map',st),fld('Aerial imagery',ae)),
     h('p',{class:'note'},'Free geocoding uses the U.S. Census geocoder, then OpenStreetMap as a fallback.'),
