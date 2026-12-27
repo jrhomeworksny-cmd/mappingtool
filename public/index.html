@@ -762,10 +762,11 @@ async function gisMapImage(source,region){
   const ex=result.extent;
   return {image,box:[ex.xmin,ex.ymin,ex.xmax,ex.ymax]};
 }
-function gisEntry(id,def,source,region){
+function gisEntry(id,def,source,region,retry){
   const resolution=2**Math.floor(Math.log2(Math.max(region.metersPerPixel,.001)));
   const key=[id,source.url,region.box.join(','),resolution].join('|');
-  if(GIS_CACHE.has(key))return GIS_CACHE.get(key);
+  if(GIS_CACHE.has(key)&&!(retry&&GIS_CACHE.get(key).status==='error'))return GIS_CACHE.get(key);
+  GIS_CACHE.delete(key);
   const entry={status:'loading',features:[],source:source.source,error:''};
   GIS_CACHE.set(key,entry);
   if(GIS_CACHE.size>36)GIS_CACHE.delete(GIS_CACHE.keys().next().value);
@@ -777,7 +778,7 @@ function gisEntry(id,def,source,region){
   });
   return entry;
 }
-function gisSlots(m,v,load=true){
+function gisSlots(m,v,load=true,retry=false){
   const region=gisRegion(v),slots=[];
   for(const id of GIS_ORDER){
     const config=gisOptions(m,id);if(!config.enabled||!config.opacity)continue;
@@ -785,7 +786,7 @@ function gisSlots(m,v,load=true){
     const slot={id,def,source,region,opacity:config.opacity/100};
     if(!source)slot.message='Choose a public parcel source in Layers for this area.';
     else if(region.miles>def.maxMiles)slot.message='Zoom in to '+def.maxMiles+' miles or less.';
-    else if(load)slot.entry=gisEntry(id,def,source,region);
+    else if(load)slot.entry=gisEntry(id,def,source,region,retry);
     slots.push(slot);
   }
   return slots;
@@ -1069,7 +1070,9 @@ function fitView(m,force){
   return{lat,lng,span,mid:m.id};
 }
 let viewSaveT=0;
-function saveView(){clearTimeout(viewSaveT);viewSaveT=setTimeout(()=>{const m=curMap(),v=state.view;if(!m||!v||v.mid!==m.id)return;m.view={lat:v.lat,lng:v.lng,span:v.span};persist()},350)}
+function storeView(){const m=curMap(),v=state.view;if(!m||!v||v.mid!==m.id)return;m.view={lat:v.lat,lng:v.lng,span:v.span};persist()}
+function saveView(){clearTimeout(viewSaveT);viewSaveT=setTimeout(storeView,350)}
+function flushView(){if(viewSaveT){clearTimeout(viewSaveT);viewSaveT=0;storeView()}}
 function geom(){
   const cw=canvas.clientWidth,ch=canvas.clientHeight,m=curMap(),fr=frameRect(cw,ch,aspectOf(m)),v=state.view;
   const k=fr.w/v.span,X0=wx(v.lng,0),Y0=wy(v.lat,0);
@@ -1255,7 +1258,7 @@ async function renderExport(p,m){
   if(err)throw new Error(err);
   if(p.provider==='google'&&!m.wayback&&!layers.length)throw new Error('Google maps are still connecting. Try again in a moment.');
   const v={Z,cx:wx(v0.lng,Z),cy:wy(v0.lat,Z),w:W,h:H,r:1,tz:Math.round(Z-Math.log2(tp)),overlayScale:e.dpi/96};
-  const gis=gisSlots(m,v);
+  const gis=gisSlots(m,v,true,true);
   const unavailable=gis.find(s=>s.message);if(unavailable)throw new Error(unavailable.def.name+': '+unavailable.message);
   const waits=[];for(const L of layers)drawLayer(ctx,L,v,waits);
   await Promise.race([Promise.all(waits),sleep(25000)]);
@@ -1529,7 +1532,7 @@ function togglePropOnMap(id){
   });
   toast((wasOn?'Hid ':'Showing ')+idLabel(p0,x0)+(wasOn?' on ':' on ')+curMap().name+'.');
 }
-function selectMap(id){state.mid=id;state.view=null;state.placing=null;hideTip();persist();renderAll()}
+function selectMap(id){flushView();state.mid=id;state.view=null;state.placing=null;hideTip();persist();renderAll()}
 function focusProp(id){
   const p=cur(),x=p.props.find(y=>y.id===id);if(!x)return;
   if(!hasLoc(x)){if(x.status==='failed'||x.status==='unplaced')startPlacing(id);else toast('Still locating this address.');return}
@@ -1637,7 +1640,7 @@ function mapMenu(id){
   openModal('Map options',h('div',{},fld('Map name',name),
     h('p',{class:'note'},'Each map remembers its own view, base map, labels and image size.')),
     [{label:'Delete map',danger:true,on:()=>{if(p.maps.length<2){toast('A project needs at least one map.');return}closeModal();confirmDlg('Delete map?','“'+m.name+'” will be removed from this project. Properties are kept.','Delete map',()=>{commit(p=>{p.maps=p.maps.filter(z=>z.id!==id)});selectMap(cur().maps[0].id)})}},
-     {label:'Duplicate',on:()=>{const c=JSON.parse(JSON.stringify(m));c.id=uid();c.name=m.name+' (copy)';commit(p=>{p.maps.splice(p.maps.indexOf(p.maps.find(z=>z.id===id))+1,0,c)});closeModal();selectMap(c.id)}},
+     {label:'Duplicate',on:()=>{flushView();const c=JSON.parse(JSON.stringify(m));c.id=uid();c.name=m.name+' (copy)';commit(p=>{p.maps.splice(p.maps.indexOf(p.maps.find(z=>z.id===id))+1,0,c)});closeModal();selectMap(c.id)}},
      {label:'Save',pri:true,on:()=>{const n=name.value.trim();if(n)commit(p=>{p.maps.find(z=>z.id===id).name=n});closeModal()}}]);
 }
 function showOnDlg(){
@@ -1646,7 +1649,7 @@ function showOnDlg(){
   const ibox=h('div',{});
   const drawIndiv=()=>{ibox.replaceChildren();
     for(const x of sortedProps(p)){if(!types[x.type].checked)continue;const c=h('input',{type:'checkbox',checked:indiv[x.id]?indiv[x.id].checked:!m.excluded.includes(x.id)});indiv[x.id]=c;
-      ibox.append(h('label',{class:'chk'},c,h('span',{class:'badge',style:`background:${TYPES[x.type].color};color:${TYPES[x.type].ink};min-width:30px;height:22px;font-size:12px`},shortLabel(p,x)),h('span',{style:'overflow-wrap:anywhere'},x.address)))}
+      ibox.append(h('label',{class:'chk'},c,h('span',{class:'badge',style:`background:${TYPES[x.type].color};color:${TYPES[x.type].ink};min-width:30px;height:22px;font-size:12px`},shortLabel(p,x)),h('span',{style:'overflow-wrap:anywhere'},placeText(x))))}
     if(!ibox.children.length)ibox.append(h('p',{class:'note'},'No properties of the selected types yet.'))};
   const tbox=h('div',{class:'mapgrid'},TK.map(t=>{const c=h('input',{type:'checkbox',checked:m.types.includes(t),onchange:drawIndiv});types[t]=c;return h('label',{class:'chk'},c,TYPES[t].plural)}));
   drawIndiv();
@@ -2029,7 +2032,7 @@ function projectsDlg(){
       h('div',{style:'display:flex;gap:4px;flex-wrap:wrap'},
         h('button',{class:'btn',onclick:()=>{openProject(p.id);closeModal()}},p.id===state.pid?'Open (current)':'Open'),
         h('button',{class:'btn ghost',onclick:()=>{const c=JSON.parse(JSON.stringify(p));c.id=uid();c.name=p.name+' (copy)';c.updated=Date.now();delete c.sample;projects[c.id]=c;persist();projectsDlg()}},'Duplicate'),
-        h('button',{class:'btn ghost danger',onclick:()=>{if(Object.keys(projects).length<2){toast('Create another project before deleting this one.');return}confirmDlg('Delete project?','“'+p.name+'” and all of its maps will be deleted from this browser. Save a project file first if you may need it.','Delete project',()=>{delete projects[p.id];if(p.id===state.pid)openProject(Object.values(projects).sort((a,b)=>b.updated-a.updated)[0].id);persist()})}},'Delete')))))
+        h('button',{class:'btn ghost danger',onclick:()=>{if(Object.keys(projects).length<2){toast('Create another project before deleting this one.');return}confirmDlg('Delete project?','“'+p.name+'” and all of its maps will be deleted from this browser. Save a project file first if you may need it.','Delete project',()=>{delete projects[p.id];if(p.id===state.pid)openProject(Object.values(projects).sort((a,b)=>b.updated-a.updated)[0].id);persist();projectsDlg()})}},'Delete')))))
   );
   openModal('Projects',body,null,true);
 }
@@ -2046,6 +2049,7 @@ $('#projIn').onchange=async ev=>{
     const j=JSON.parse(await f.text());const p=j&&j.project;
     if(!p||!Array.isArray(p.props)||!Array.isArray(p.maps)||!p.maps.length)throw new Error('This is not a Comp Map project file.');
     for(const m of p.maps){m.exp=Object.assign(defaultExp(),m.exp||{});m.excluded=m.excluded||[];m.types=m.types||['subject']}
+    for(const x of p.props)if(!x.fields||typeof x.fields!=='object')x.fields={};
     p.fields=p.fields||[];p.hidden=p.hidden||[];
     loadSavedProject(p);
   }catch(x){toast(x.message||'Could not open that file.',6000)}
